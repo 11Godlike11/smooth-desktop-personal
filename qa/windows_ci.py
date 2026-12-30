@@ -1,0 +1,200 @@
+"""Windows release gates, run from the root of the working tree (Python 3.11+)."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tomllib
+import zipfile
+
+EXE = "SmoothDesktopPersonal.exe"
+MARKER = Path("release/version.txt")
+STABLE = re.compile(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
+TESTS = [
+    "keys::tests::",
+    "taskbar::tests::edge_guard",
+    "taskbar::tests::the_guard_can_recover",
+    "taskbar::tests::no_ownership",
+    "desktops_as_windows_writes_them_down",
+    "shadows_keep",
+    "views::find::tests::",
+    "quick_search_leaves",
+    "a_lone_start_app",
+    "every_setting_is_on_one_page",
+    "everything_has_a_translation",
+    "tools_obey_upstream_choices",
+    "guard::tests::",
+    "update::tests::",
+    "an_automatic_restart_needs_two_uninterrupted_idle_minutes_and_no_activity",
+]
+
+
+def require(ok, msg):
+    if not ok:
+        raise SystemExit(msg)
+
+
+def version():
+    return tomllib.loads(Path("Cargo.toml").read_text("utf-8"))["workspace"]["package"]["version"]
+
+
+def release_tag(event, ref, before, manual, subject=""):
+    """Only explicit publish requests. Updating a source baseline never implies publishing."""
+    if event == "workflow_dispatch" and manual:
+        require(ref == "refs/heads/main", "Run manual releases from main.")
+        return manual
+    if event != "push":
+        return ""
+    if ref.startswith("refs/tags/v"):
+        return ref.removeprefix("refs/tags/")
+    if ref != "refs/heads/main" or not MARKER.is_file():
+        return ""
+    require(re.fullmatch("[0-9a-f]{40}", before), "Missing push base.")
+    tag = MARKER.read_text("utf-8-sig").strip()
+    if before != "0" * 40:
+        # The whole push may span several commits. Do not treat a missing base as an initial upload.
+        prior = subprocess.check_output(["git", "ls-tree", "--name-only", before, "--", MARKER.as_posix()])
+        if prior:
+            old = subprocess.check_output(["git", "show", f"{before}:{MARKER.as_posix()}"])
+            if tag == old.decode("utf-8-sig").strip() and subject != f"release: retry {tag}":
+                return ""
+    require(tag, "Empty release marker.")
+    return tag
+
+
+def notes(tag):
+    require(STABLE.fullmatch(tag) and tag == "v" + version(), "Expected a stable tag matching Cargo.toml.")
+    changelog = Path("CHANGELOG.md").read_text("utf-8-sig")
+    header = re.search(r"(?m)^#{1,2} (?:Smooth Desktop Personal )?v?" + re.escape(tag[1:]) + r"[ \t]*$", changelog)
+    require(header, f"Missing changelog entry for {tag}.")
+    text = re.split(r"(?m)^#{1,2} ", changelog[header.end():], maxsplit=1)[0].strip()
+    require(text, "Release notes must be nonempty.")
+    return text
+
+
+def decide():
+    e = os.environ
+    tag = release_tag(e["GITHUB_EVENT_NAME"], e["GITHUB_REF"], e.get("BEFORE", ""), e.get("MANUAL", ""),
+                      subprocess.check_output(["git", "log", "-1", "--format=%s"]).decode("utf-8", "replace").strip())
+    if tag:
+        notes(tag)
+    with open(e["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+        print(f"tag={tag}", file=out)
+    print(f"Release request {tag}" if tag else "CI only")
+
+
+def check_windows():
+    # Compile the combined feature set once. Test matching is verified to catch a renamed filter.
+    args = ["cargo", "test", "--locked", "-p", "smooth-platform", "-p", "smooth-compose",
+            "-p", "smooth-shell", "--lib", "--bins", "--", "--color", "never", *TESTS]
+    result = subprocess.run(args, stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
+    print(result.stdout, flush=True)
+    result.check_returncode()
+    passed = re.findall(r"(?m)^test (\S+) \.\.\. ok$", result.stdout)
+    for needle in TESTS:
+        require(any(needle in test for test in passed), f"Did not run expected test group {needle}.")
+
+
+def notices():
+    meta = json.loads(subprocess.check_output(["cargo", "metadata", "--format-version=1",
+                                               "--locked", "--filter-platform", "x86_64-pc-windows-msvc"]))
+    lines = ["Cargo dependencies, including test and build tools", ""]
+    licenses = {}
+    for package in meta["packages"]:
+        if not package["source"]:
+            continue
+        name = f"{package['name']} {package['version']}"
+        lines.append(f"{name} | {package['license']} | {package['repository'] or package['source']}")
+        for f in sorted(Path(package["manifest_path"]).parent.iterdir()):
+            if not f.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "COPYRIGHT", "NOTICE")):
+                continue
+            for item in [f] if f.is_file() else sorted(f.rglob("*")):
+                if item.is_file() and item.stat().st_size < 200000:
+                    text = item.read_text("utf-8", errors="replace").strip()
+                    licenses.setdefault(text, []).append(name)
+    for text, names in licenses.items():
+        lines.extend(["", ", ".join(names), text])
+    return "\n".join(lines)
+
+
+def imports(data):
+    """Resolve normal PE32+ import descriptors. Ignore embedded text and delay-loaded names."""
+    def unpack(fmt, pos):
+        require(pos + struct.calcsize(fmt) <= len(data), "Truncated PE header or import.")
+        return struct.unpack_from(fmt, data, pos)
+
+    pe, = unpack("<I", 0x3C)
+    require(data[:2] == b"MZ" and data[pe:pe+6] == b"PE\0\0\x64\x86", "Need Windows x64.")
+    count, = unpack("<H", pe + 6)
+    size, = unpack("<H", pe + 20)
+    opt = pe + 24
+    require(size >= 128 and unpack("<H", opt)[0] == 0x20B and unpack("<I", opt + 108)[0] >= 2,
+            "Missing PE32+ data directories.")
+    first, length = unpack("<II", opt + 120)
+    require(first and 40 <= length <= len(data), "Missing or invalid import directory.")
+    sections = [unpack("<III", opt + size + n * 40 + 12) for n in range(count)]
+
+    def offset(rva, n):
+        for base, raw_size, start in sections:
+            delta = rva - base
+            if 0 <= delta <= raw_size - n and start + delta + n <= len(data):
+                return start + delta, min(start + raw_size, len(data))
+        raise SystemExit("Import RVA outside the file.")
+
+    names = set()
+    for index in range(0, length - 19, 20):
+        pos, _ = offset(first + index, 20)
+        descriptor = unpack("<IIIII", pos)
+        if not any(descriptor):
+            require(names, "Empty import table.")
+            return names
+        pos, limit = offset(descriptor[3], 1)
+        end = data.find(b"\0", pos, limit)
+        require(end > pos, "Invalid imported DLL name.")
+        names.add(data[pos:end].decode("ascii").lower())
+    raise SystemExit("Unterminated import table.")
+
+
+def check_standalone(data):
+    require(len(data) <= 64 << 20, "Update asset exceeds the client download limit.")
+    forbidden = {"vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "webview2loader.dll"}
+    bad = imports(data) & forbidden
+    require(not bad, f"The MSVC update requires external DLLs: {sorted(bad)}")
+
+
+def package():
+    out = Path("out")
+    out.mkdir(exist_ok=True)
+    exe = out / EXE
+    shutil.copyfile("target/release/smooth-desktop.exe", exe)
+    data = exe.read_bytes()
+    check_standalone(data)
+    v = version()
+    result = subprocess.run([str(exe.resolve()), "--version"], capture_output=True, check=True,
+                            creationflags=subprocess.CREATE_NO_WINDOW, timeout=30)
+    require(result.stdout.strip() == f"Smooth Desktop Personal {v}".encode(), f"Wrong version: {result}")
+    print(result.stdout.decode().strip())
+    if not os.getenv("TAG"):
+        return
+    (out / "notes.md").write_text(notes(os.environ["TAG"]) + "\n", encoding="utf-8")
+    archive = out / f"SmoothDesktopPersonal-{v}-win64.zip"
+    base = "SmoothDesktopPersonal/"
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        z.write(exe, base + EXE)
+        for path in ["README.md", "CHANGELOG.md", "LICENSE", "Restore-Windows.cmd",
+                     "qa/TaskbarCheck.ps1", "licenses/winrust/LICENSE-APACHE", "licenses/winrust/LICENSE-MIT"]:
+            z.write(path, base + path)
+        z.writestr(base + "licenses/THIRD-PARTY.txt", notices())
+    with zipfile.ZipFile(archive) as z:
+        require(z.testzip() is None and z.read(base + EXE) == data, "Bad portable archive.")
+    checksums = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in [exe, archive])
+    (out / "SHA256SUMS.txt").write_bytes(checksums.encode("ascii"))
+    print(checksums)
+
+
+if __name__ == "__main__":
+    {"decide": decide, "test": check_windows, "package": package}[sys.argv[1]]()

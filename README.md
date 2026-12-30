@@ -1,2 +1,77 @@
-# smooth-desktop-personal
-Smooth Desktop Personal · Windows 11 x64 自用版，融合 Smooth 与 WinRust，保留 Win+Tab 和虚拟桌面。独立更新，非官方版本。
+# Smooth Desktop Personal
+
+Windows 11 x64 自用版 · 1.0.6 · 2026-12-30
+
+用 Smooth 显示任务栏、开始菜单和窗口切换器，保留 Explorer 提供的 Windows 任务视图与虚拟桌面。WinRust 的文件管理器和任务管理器按需在单独的进程中运行。
+
+## 从旧版升级
+
+1.0.5-personal.1 需要手动升级一次。先退出旧版和两个内置工具，保留 `%LOCALAPPDATA%\Smooth Desktop Personal` 下的配置。便携版可将新包解压到新目录。若之前安装到了用户目录，请在退出后将新 EXE 替换到原安装路径，保留原有文件名和开机启动路径。
+
+## 初次启动
+
+1. 退出正在运行的 Smooth 和 Smooth Desktop，第一次试用时先关掉旧版开机自启。若旧版启用过 Permanent mode（永久模式），请在旧版中关闭该模式，注销后重新登录。先确认 Windows 原生任务栏和 Win+Tab 都能正常使用。
+2. 从[自用版正式发布页](https://github.com/11Godlike11/smooth-desktop-personal/releases/latest)下载 win64.zip，完整解压到当前用户可写的文件夹，用普通用户双击 `SmoothDesktopPersonal.exe`。此自编译版本未做代码签名。
+3. 欢迎页保留“替换任务栏”。首次使用先让“登录 Windows 时启动”保持关闭。再次运行同一程序可以打开设置。
+4. 鼠标移至主、副屏底边，在两角和中间各停留几秒。按 Win+Tab 打开任务视图，新建临时桌面后切换，再关闭测试桌面。最后退出，确认 Windows 任务栏按此前方式工作。
+
+| 操作 | 默认行为 |
+|---|---|
+| Win+Tab | 打开 Windows 任务视图 |
+| Win+Ctrl+D | 新建桌面 |
+| Win+Ctrl+← / → | 切换桌面 |
+| Win+Ctrl+F4 | 关闭当前桌面 |
+| Win+E | WinRust 文件管理器 |
+| Ctrl+Shift+Esc | WinRust 任务管理器 |
+| Alt+Space | 快速搜索 |
+| Alt+Tab | Smooth 窗口切换器 |
+
+应用图标旁边默认显示虚拟桌面圆点。点击当前圆点打开任务视图，点其他圆点直接切换，也可以在圆点上滚动或右键新建、关闭桌面。
+
+在“设置 → 常规”可分别关闭两项内置工具，或选择第三方应用。“接管其他应用打开的文件夹”默认关闭，打开后仅尝试接管当前用户尚未自定义的普通目录和磁盘打开方式。控制面板等特殊位置仍由 Windows 处理。系统级快捷键在管理员窗口和部分全屏游戏中可能由 Windows 或游戏优先处理。
+
+## 退出与恢复
+
+- 日常退出用“设置 → 关于 → 退出”。只需恢复原生任务栏时，也可在常规设置关闭“替换任务栏”。
+- 界面无法操作时，双击同目录的 `Restore-Windows.cmd`，或通过 Win+R 运行带引号的完整程序路径加 ` --restore`。命令会请求正在运行的自用版退出，再恢复任务栏。如果主进程完全无响应，先用 Ctrl+Alt+Delete 进入 Windows 任务管理器结束自用版，再运行恢复命令。
+- 恢复前请保留 `%LOCALAPPDATA%\Smooth Desktop Personal` 下的 `taskbar.txt`。它记录了接管前的自动隐藏状态。单独的守护进程会在异常退出时尝试恢复。
+- 便携运行时，退出后可删除解压目录。若曾在常规设置中安装到用户目录，请从 Windows 已安装的应用中卸载。配置、列表和 WinRust 数据保存在自用版独立目录。自用版不会自动安装官方更新。
+- 仅预览界面可运行 `SmoothDesktopPersonal.exe --try`。该模式保留 Windows 任务栏和快捷键，无法用来验证屏幕触底行为。
+
+## 自动更新和上游同步
+
+- 进入“设置 → 关于”可以检查更新、暂缓安装或关闭自动更新。默认启动约一分钟后检查，之后每六小时检查一次。下载源限定为本仓库的正式版。更新前检查文件大小、GitHub 公布的 SHA-256 和程序返回的版本。
+- 程序会等到电脑连续空闲两分钟，避开全屏、媒体播放、尚未保存的更改以及内置工具正在运行的时段。请保留原程序所在目录的写权限。新版本启动失败时会尝试恢复备份，避免自动反复安装失败版本。
+- [双上游同步说明](maintenance/README.md)记录两个项目各自的同步基线。源码同步和发布分开，普通同步不会推送客户端更新。发布需更新版本、更新日志和 `release/version.txt`，通过 Windows 测试、程序版本检查与压缩包校验后再上线。已发布的同名版本不会被覆盖。
+
+## 原理和验证范围
+
+程序保持 Explorer 运行，识别真正属于 explorer.exe 的主屏和副屏任务栏，记录原状态，启用自动隐藏以释放空间。接管期间还对任务栏设置空窗口区域及透明度，监听显示、位置、状态和显示器变化，必要时重新应用。已有复杂区域会保留，使用透明度等后备措施。虚拟桌面组件读取 Windows 当前桌面信息，操作走系统快捷键。启动时不会改写 Winlogon Shell、设置系统任务管理器重定向或结束 Explorer。
+
+正式版由 GitHub Actions 在 Windows x64 上用 MSVC 构建。自动测试覆盖键盘逻辑、任务栏保护、虚拟桌面数据、更新与恢复等。Windows 11 实机的触底显示、Explorer 重启、任务视图、多显示器和退出恢复仍需验证。其他任务栏美化程序可能与窗口区域或透明度冲突。
+
+可选诊断用 PowerShell 运行 `./qa/TaskbarCheck.ps1 -Seconds 30`，同时手动触底、打开任务视图并切换桌面。退出后运行 `./qa/TaskbarCheck.ps1 -Mode Restored -Seconds 5`。脚本只读，不模拟按键、不上传数据。Active 模式下查看是否仍有原生栏可见且可点击，Restored 模式检查自用版标记是否移除。窗口自身 Visible 为真时仍可能没有任何可见区域。抽样结果无法代替肉眼检查短暂闪现。
+
+## 编译与来源
+
+Windows 上需 Rust stable、Visual Studio C++ Build Tools 和 Windows SDK。MSVC 构建的加载器静态链接。可直接在源码根目录运行以下命令。
+
+```powershell
+$env:RUSTFLAGS = "-Ctarget-feature=+crt-static"
+cargo build --release --locked -p smooth-shell
+Copy-Item target\release\smooth-desktop.exe SmoothDesktopPersonal.exe
+cargo test --locked -p smooth-core -p smooth-motion -p smooth-shapes
+cargo test --locked -p smooth-platform --lib keys::tests
+cargo test --locked -p smooth-platform --lib taskbar::tests::edge_guard
+cargo test --locked -p smooth-platform --lib taskbar::tests::the_guard_can_recover
+cargo test --locked -p smooth-platform --lib taskbar::tests::no_ownership
+cargo test --locked -p smooth-shell --bin smooth-desktop views::find::tests
+```
+
+也可在 Linux 上使用 Rust stable 的 `x86_64-pc-windows-gnu` 目标与 MinGW-w64 交叉编译，命令为 `cargo build --locked --release --target x86_64-pc-windows-gnu -p smooth-shell`。交叉编译需配置对应链接器及 windres。区分大小写的主机可在链接器搜索目录为 SDK 导入库 WebView2Loader.dll.lib 提供 libWebView2Loader.dll.a 别名。将输出改名为 SmoothDesktopPersonal.exe，GNU 包需要将锁定依赖 webview2-com-sys 的 x64/WebView2Loader.dll 放在可执行文件旁。
+
+- 基于 [laroping/smooth-desktop 1.0.5](https://github.com/laroping/smooth-desktop/tree/e3cefb2466ba627ae9bba0f3cc77e50e494a1e74)，修改日期 2026-12-30。
+- 桌面栏及核心同步到 [fursonek/smooth 0.7.1](https://github.com/fursonek/smooth/tree/0b93af734ee2cc3ff02f89d10e24eb874bd22107)，保留 WinRust 工具集成和自用改动。项目沿用 [GPL 3.0](LICENSE)。
+- 文件管理器、任务管理器及共用模块源自 [WinRust](https://github.com/HuhDept/WinRust)，© 2026 Lemxy，修改后继续保留 [MIT 和 Apache-2.0 许可](licenses/winrust/)。
+- WebView2Loader.dll 为 Microsoft WebView2 SDK 的 x64 加载器。网页和 PDF 预览还需系统中的 WebView2 Runtime。
+- `docs/history` 仅保存原项目说明与历史记录。自用版采用 Windows 原生桌面和右键菜单，截图走系统截图工具，不提供原版永久模式及提权热键助手。

@@ -1,0 +1,185 @@
+name: Windows build and personal releases
+
+on:
+  push:
+    branches: [main, codex/personal]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Leave blank for CI. To publish from main, enter vX.Y.Z matching Cargo.toml.'
+        required: false
+        type: string
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    permissions:
+      contents: read
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      RUSTFLAGS: -Ctarget-feature=+crt-static
+    outputs:
+      tag: ${{ steps.request.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Test release selection and ZIP layout
+        run: python -B qa/test_windows_ci.py
+      - name: Check the version and release request
+        id: request
+        env:
+          BEFORE: ${{ github.event.before }}
+          MANUAL: ${{ inputs.version }}
+        run: python qa/windows_ci.py decide
+      - name: Select stable x64 MSVC
+        id: rust
+        run: |
+          rustup update stable --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup default stable-x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "compiler=$(rustc --version | ForEach-Object { $_ -replace '[^a-zA-Z0-9.-]', '_' })" >> $env:GITHUB_OUTPUT
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: win64-static-${{ steps.rust.outputs.compiler }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: win64-static-${{ steps.rust.outputs.compiler }}-
+      - name: Core and WinRust tests
+        run: cargo test --locked -p smooth-core -p smooth-motion -p smooth-shapes -p winrust-common
+      - name: Windows shell, keyboard, virtual desktops, taskbar, update and recovery tests
+        run: python qa/windows_ci.py test
+      - name: Build standalone program
+        run: cargo build --release --locked -p smooth-shell
+      - name: Run the version probe and verify portable package
+        env:
+          TAG: ${{ steps.request.outputs.tag }}
+        run: python qa/windows_ci.py package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.request.outputs.tag != ''
+        with:
+          name: release-x64
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Keep the write token off the Windows runner. Never run binaries or checkout source here.
+  publish:
+    needs: build
+    if: >-
+      needs.build.outputs.tag != '' &&
+      github.repository == '11Godlike11/smooth-desktop-personal' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: personal-stable-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-x64
+          path: out
+      - name: Publish a new stable version after checking uploaded digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          python3 -I - <<'PY'
+          from hashlib import sha256
+          import json, os, re, subprocess, time
+          from pathlib import Path
+          from urllib.request import Request, urlopen
+
+          tag, sha, repo = (os.environ[k] for k in ("TAG", "GITHUB_SHA", "GITHUB_REPOSITORY"))
+          def version(t):
+              if not re.fullmatch(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", t):
+                  raise SystemExit("Invalid stable tag.")
+              return tuple(map(int, t[1:].split(".")))
+
+          def gh(*args, payload=None):
+              return subprocess.check_output(["gh", *args], input=payload)
+
+          def api(path, method="GET", **body):
+              args = ["api", f"repos/{repo}/{path}", "--method", method]
+              if body:
+                  args.extend(["--input", "-"])
+              return json.loads(gh(*args, payload=json.dumps(body).encode() if body else None))
+
+          v = version(tag)
+          ref = os.environ["GITHUB_REF"]
+          if ref not in ("refs/heads/main", f"refs/tags/{tag}"):
+              raise SystemExit("Unexpected source ref.")
+          if api(f"compare/{sha}...main")["status"] not in ("ahead", "identical"):
+              raise SystemExit("This commit does not belong to main.")
+          tags = [t for t in api(f"git/matching-refs/tags/{tag}") if t["ref"] == f"refs/tags/{tag}"]
+          if tags and api(f"commits/{tag}")["sha"] != sha:
+              raise SystemExit("Refusing to move an existing tag.")
+          if not tags and ref.startswith("refs/tags/"):
+              raise SystemExit("The source tag was removed.")
+          releases = json.loads(gh("api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100"))
+          for page in releases:
+              for item in page:
+                  if item["tag_name"] == tag:
+                      raise SystemExit("Release or draft already exists. Nothing will be overwritten.")
+                  if not item["draft"] and not item["prerelease"] and version(item["tag_name"]) >= v:
+                      raise SystemExit("Refusing a stable downgrade.")
+
+          out = Path("out")
+          files = [out / "SmoothDesktopPersonal.exe", out / f"SmoothDesktopPersonal-{tag[1:]}-win64.zip"]
+          sums = out / "SHA256SUMS.txt"
+          digests = {f.name: sha256(f.read_bytes()).hexdigest() for f in [*files, sums]}
+          if sums.read_bytes() != "".join(f"{digests[f.name]}  {f.name}\n" for f in files).encode():
+              raise SystemExit("The build artifact checksum did not match.")
+          draft = api("releases", "POST", tag_name=tag, target_commitish=sha, draft=True,
+                      name=f"Smooth Desktop Personal {tag}", body=(out / "notes.md").read_text("utf-8"))
+          location = f"releases/{draft['id']}"
+          try:
+              for asset in [*files, sums]:
+                  # Address our own draft ID, not an ambiguous tag lookup on a fresh repository.
+                  url = f"https://uploads.github.com/repos/{repo}/{location}/assets?name={asset.name}"
+                  upload = Request(url, data=asset.read_bytes(), headers={
+                      "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                      "Content-Type": "application/octet-stream",
+                  })
+                  with urlopen(upload, timeout=90) as reply:
+                      if reply.status != 201:
+                          raise SystemExit("Unexpected GitHub upload response.")
+              for attempt in range(6):
+                  remote = {a["name"]: a.get("digest") for a in api(location)["assets"] if a["state"] == "uploaded"}
+                  if remote == {n: "sha256:" + d for n, d in digests.items()}:
+                      break
+                  time.sleep(3)
+              else:
+                  raise SystemExit("GitHub asset digests do not match the build. Release withheld.")
+              # A tag that appears during the build must point to this exact commit.
+              if not tags:
+                  api("git/refs", "POST", ref="refs/tags/" + tag, sha=sha)
+              if api(f"commits/{tag}")["sha"] != sha:
+                  raise SystemExit("Tag changed during upload.")
+              release = api(location, "PATCH", draft=False, prerelease=False, make_latest="true")
+          except BaseException:
+              if api(location)["draft"]:
+                  gh("api", f"repos/{repo}/{location}", "--method", "DELETE")
+              raise
+          latest = api("releases/latest")
+          if latest["id"] != release["id"] or latest["tag_name"] != tag:
+              raise SystemExit("Check the repository's latest release.")
+          print(release["html_url"])
+          PY
