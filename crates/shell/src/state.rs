@@ -13,7 +13,7 @@ use smooth_core::i18n::{self, tr};
 use smooth_core::ics::Event;
 use smooth_core::jumps::Group;
 use smooth_core::lyrics::{self, Line};
-use smooth_core::meter::MeterStatus;
+use smooth_core::meter::{EnvSensor, HistorySample, MeterStatus};
 use smooth_core::release::{Release, Version};
 use smooth_core::start::{Folder, StartPins, Tile};
 use smooth_core::stash::{Sort, Stash};
@@ -176,6 +176,7 @@ pub enum Field {
     Town,
     Github,
     MeterUrl,
+    MeterSensors,
     MeterRechargeUrl,
     Calendar,
     /// A file or address with limits.
@@ -749,6 +750,8 @@ pub struct State {
     pub meter: Option<MeterStatus>,
     pub meter_error: Option<String>,
     pub meter_busy: bool,
+    pub meter_ble_history: Vec<HistorySample>,
+    pub meter_ble_sensors: Vec<([u8; 6], EnvSensor)>,
     pub update: Update,
     /// A small picture of the desktop of each screen.
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
@@ -958,6 +961,8 @@ impl State {
             meter: None,
             meter_error: None,
             meter_busy: false,
+            meter_ble_history: vec![],
+            meter_ble_sensors: vec![],
             update: Update::default(),
             desktops: Default::default(),
             desks: Default::default(),

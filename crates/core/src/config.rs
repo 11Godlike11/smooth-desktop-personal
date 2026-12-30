@@ -1111,8 +1111,10 @@ pub struct Games {
 pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
-    /// Local or Tailscale address of the electricity meter API.
+    /// Direct BLE MAC / meter ID (e.g. `AA:BB:CC:DD:EE:FF`) or HTTP/Tailscale meter API URL.
     pub meter_url: String,
+    /// Optional comma-separated Mijia BLE sensor MACs for direct Bluetooth mode (`Label=MAC` or `MAC`).
+    pub meter_sensors: String,
     /// Optional remote recharge page URL opened from the electricity meter panel.
     pub meter_recharge_url: String,
     pub clipboard: bool,
@@ -1391,6 +1393,7 @@ impl Default for Feeds {
             github: String::new(),
             calendars: vec![],
             meter_url: crate::meter::DEFAULT_URL.into(),
+            meter_sensors: String::new(),
             meter_recharge_url: String::new(),
             clipboard: true,
             skip_secrets: true,
@@ -1546,7 +1549,8 @@ impl Config {
         self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);
         self.home.timers = self.home.timers.map(|m| m.clamp(1, 180));
         self.feeds.remember = self.feeds.remember.clamp(10, 1000);
-        self.feeds.meter_url = crate::meter::normalize_url(&self.feeds.meter_url);
+        self.feeds.meter_url = crate::meter::normalize_source(&self.feeds.meter_url);
+        self.feeds.meter_sensors = self.feeds.meter_sensors.trim().to_string();
         self.feeds.meter_recharge_url = crate::meter::normalize_url(&self.feeds.meter_recharge_url);
     }
     /// The settings after somebody else changed the file. `None` while it is not whole: an editor may be halfway through, and a slip

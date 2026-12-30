@@ -304,6 +304,8 @@ pub struct App {
     used_up: HashMap<(String, String, i64), f32>,
     /// The files with limits of one's own.
     sources: Vec<(String, Option<os::files::Watch>)>,
+    /// Passive BLE advertisement watcher for Mijia indoor sensors in direct BLE mode.
+    meter_watcher: Option<os::ble_meter::SensorWatcher>,
     agents: [AgentsOf; Maker::ALL.len()],
     /// The app whose message was clicked, and the window that was in front then.
     pub unanswered: Option<(String, isize)>,
@@ -520,6 +522,7 @@ impl App {
             walls: HashMap::new(),
             used_up: HashMap::new(),
             sources: vec![],
+            meter_watcher: None,
             agents: Default::default(),
             unanswered: None,
             blinks: Default::default(),
@@ -617,6 +620,7 @@ impl App {
         // To the very end.
         std::mem::forget(os::files::watch(&util::data_dir(), move || link.send(Msg::DataChanged)));
         a.watch_sources();
+        a.sync_meter_ble();
         a.refresh_apps();
         os::wallpaper::watch(a.link.post(|()| Msg::DesktopChanged));
         a.wallpaper();
@@ -1132,11 +1136,20 @@ impl App {
             Tick::Meter => {
                 let on_bar = self.st.cfg.bar.zone(Island::Electricity).is_some();
                 let open = self.panel() == Some(&What::Widget(Island::Electricity));
-                if !self.st.cfg.feeds.meter_url.is_empty() && (on_bar || open) {
+                let src = smooth_core::meter::classify_source(&self.st.cfg.feeds.meter_url);
+                if src != smooth_core::meter::MeterSource::None && (on_bar || open) {
                     if !self.st.meter_busy {
+                        if matches!(src, smooth_core::meter::MeterSource::Ble(_)) {
+                            self.st.meter_busy = true;
+                        }
                         jobs::meter(&self.link, &self.st.cfg.feeds.meter_url, false);
                     }
-                    self.after(Tick::Meter, if open { 15_000 } else { 30_000 });
+                    let interval = match src {
+                        smooth_core::meter::MeterSource::Ble(_) => 60_000,
+                        _ if open => 15_000,
+                        _ => 30_000,
+                    };
+                    self.after(Tick::Meter, interval);
                 }
             }
             Tick::Limits => {
@@ -1887,7 +1900,7 @@ impl App {
             Msg::Towns(turn, _) | Msg::Here(turn, _) if !jobs::TOWNS.counts(turn) => {}
             Msg::Events(turn, _) if !jobs::CALENDARS.counts(turn) => {}
             Msg::Github(turn, _) if !jobs::GITHUB.counts(turn) => {}
-            Msg::Meter(turn, _) if !jobs::METER.counts(turn) => {}
+            Msg::Meter(turn, _) | Msg::MeterBle(turn, _) if !jobs::METER.counts(turn) => {}
             Msg::Weather(_, w) => match w {
                 Some(w) => {
                     st.weather = Some(w);
@@ -1927,6 +1940,43 @@ impl App {
                     }
                 }
                 self.dirty |= topic::ELECTRICITY;
+            }
+            Msg::MeterBle(_, res) => {
+                st.meter_busy = false;
+                match res {
+                    Ok(history) => {
+                        st.meter_ble_history = history;
+                        st.meter_error = None;
+                        self.rebuild_ble_meter();
+                    }
+                    Err(e) => {
+                        st.meter_error = Some(e);
+                        self.rebuild_ble_meter();
+                    }
+                }
+                self.dirty |= topic::ELECTRICITY;
+            }
+            Msg::MeterSensor(mac, temp, hum) => {
+                let mut changed = false;
+                for (m, sensor) in &mut st.meter_ble_sensors {
+                    if *m == mac {
+                        if let Some(t) = temp {
+                            sensor.temperature_c = Some(t);
+                            changed = true;
+                        }
+                        if let Some(h) = hum {
+                            sensor.humidity_pct = Some(h);
+                            changed = true;
+                        }
+                        if changed {
+                            sensor.queried_at = Some(smooth_core::meter::iso_from_local_secs(util::local_now()));
+                        }
+                    }
+                }
+                if changed {
+                    self.rebuild_ble_meter();
+                    self.dirty |= topic::ELECTRICITY;
+                }
             }
             Msg::Limits(accounts, found) => {
                 if st.found.codex_since != found.codex_since {
@@ -2940,6 +2990,7 @@ impl App {
                     (Field::Engine, &c.search.own),
                     (Field::Github, &c.feeds.github),
                     (Field::MeterUrl, &c.feeds.meter_url),
+                    (Field::MeterSensors, &c.feeds.meter_sensors),
                     (Field::MeterRechargeUrl, &c.feeds.meter_recharge_url),
                     (Field::TimeFormat, &c.status.time_format),
                     (Field::DateFormat, &c.status.date_format),
@@ -3807,14 +3858,20 @@ impl App {
             jobs::GITHUB.next();
             self.later(Tick::Github, 0);
         }
+        let meter_on_now = now.bar.zone(Island::Electricity).is_some();
+        let meter_on_was = was.bar.zone(Island::Electricity).is_some();
         if was.feeds.meter_url != now.feeds.meter_url {
             self.st.meter = None;
             self.st.meter_error = None;
             self.st.meter_busy = false;
             jobs::METER.next();
+            self.sync_meter_ble();
             self.later(Tick::Meter, 0);
-        } else if now.bar.zone(Island::Electricity).is_some() && was.bar.zone(Island::Electricity).is_none() {
-            self.later(Tick::Meter, 0);
+        } else if was.feeds.meter_sensors != now.feeds.meter_sensors || meter_on_now != meter_on_was {
+            self.sync_meter_ble();
+            if meter_on_now && !meter_on_was {
+                self.later(Tick::Meter, 0);
+            }
         }
         if was.bar.app_order != now.bar.app_order && now.bar.app_order.is_empty() {
             self.st.order.clear();
@@ -3856,6 +3913,62 @@ impl App {
                 self.sources.push((f.clone(), jobs::watch_source(&self.link, f)));
             }
         }
+    }
+
+    /// Synchronize local BLE meter history and passive MiBeacon sensor watcher with current settings.
+    fn sync_meter_ble(&mut self) {
+        let is_ble = matches!(smooth_core::meter::classify_source(&self.st.cfg.feeds.meter_url), smooth_core::meter::MeterSource::Ble(_));
+        let active = is_ble && self.st.cfg.bar.zone(Island::Electricity).is_some();
+        if !is_ble {
+            self.meter_watcher = None;
+            self.st.meter_ble_sensors.clear();
+            return;
+        }
+        if self.st.meter_ble_history.is_empty() {
+            self.st.meter_ble_history = jobs::load_meter_history();
+        }
+        let specs = smooth_core::meter::parse_sensor_list(&self.st.cfg.feeds.meter_sensors, tr("Sensor"));
+        let prev = std::mem::take(&mut self.st.meter_ble_sensors);
+        self.st.meter_ble_sensors = specs
+            .iter()
+            .map(|spec| {
+                let existing = prev.iter().find(|(m, _)| *m == spec.mac).map(|(_, s)| s.clone());
+                let mut sensor = existing.unwrap_or_default();
+                sensor.label = spec.label.clone();
+                (spec.mac, sensor)
+            })
+            .collect();
+        self.meter_watcher = if active && !specs.is_empty() {
+            let link = self.link.clone();
+            os::ble_meter::watch_mibeacon_sensors(
+                specs,
+                Arc::new(move |(mac, t, h)| link.send(Msg::MeterSensor(mac, t, h))),
+            )
+        } else {
+            None
+        };
+        self.rebuild_ble_meter();
+    }
+
+    fn rebuild_ble_meter(&mut self) {
+        if !matches!(smooth_core::meter::classify_source(&self.st.cfg.feeds.meter_url), smooth_core::meter::MeterSource::Ble(_)) {
+            return;
+        }
+        let sensors: Vec<_> = self
+            .st
+            .meter_ble_sensors
+            .iter()
+            .filter(|(_, s)| s.temperature_c.is_some() || s.humidity_pct.is_some())
+            .map(|(_, s)| s.clone())
+            .collect();
+        if self.st.meter_ble_history.is_empty() && sensors.is_empty() {
+            return;
+        }
+        self.st.meter = Some(smooth_core::meter::status_from_history(
+            &self.st.meter_ble_history,
+            sensors,
+            None,
+        ));
     }
     /// Take over what somebody else wrote into the settings file, and leave the file as it is. What was changed in the program
     /// and is not written yet comes first.

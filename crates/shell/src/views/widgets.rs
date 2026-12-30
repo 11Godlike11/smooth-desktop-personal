@@ -728,8 +728,11 @@ fn electricity(ui: &mut Ui, mut a: Rect) {
     let Some(m) = &st.meter else {
         let foot = a.cut_bottom(34.0);
         a.cut_bottom(10.0);
-        let sub = st.meter_error.as_deref().unwrap_or(tr("Check that the local meter API is running"));
-        ui.empty(a, g::BOLT, tr("Meter service unreachable"), sub);
+        let is_ble = matches!(meter::classify_source(&st.cfg.feeds.meter_url), meter::MeterSource::Ble(_));
+        let heading = if is_ble { tr("Bluetooth meter unreachable") } else { tr("Meter service unreachable") };
+        let fallback = if is_ble { tr("Check that Bluetooth is on and the meter is in range") } else { tr("Check that the local meter API is running") };
+        let sub = st.meter_error.as_deref().unwrap_or(fallback);
+        ui.empty(a, g::BOLT, heading, sub);
         let cols = foot.columns(2, 8.0);
         ui.button(cols[0], Some(g::REFRESH), if st.meter_busy { tr("Reading…") } else { tr("Read now") }, Kind::Primary, Act::RefreshMeter);
         ui.button(cols[1], Some(g::SETTINGS), tr("Settings"), Kind::Normal, Act::Open(What::Settings(Page::Feeds)));

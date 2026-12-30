@@ -848,7 +848,20 @@ fn islands(l: &mut List) {
             l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
         }
         if i == Island::Electricity && now.is_some() {
-            l.field(tr("Service address"), tr("Local or Tailscale address of the meter API"), Field::MeterUrl, smooth_core::meter::DEFAULT_URL);
+            l.field(
+                tr("Meter or service address"),
+                tr("Bluetooth MAC / meter ID for direct read, or local / Tailscale URL"),
+                Field::MeterUrl,
+                "AA:BB:CC:DD:EE:FF / http://…",
+            );
+            if matches!(smooth_core::meter::classify_source(&cfg.feeds.meter_url), smooth_core::meter::MeterSource::Ble(_)) || !cfg.feeds.meter_sensors.is_empty() {
+                l.field(
+                    tr("Bluetooth sensors"),
+                    tr("Optional Mijia MAC#bindkey list, comma-separated"),
+                    Field::MeterSensors,
+                    "Label=MAC#bindkey, …",
+                );
+            }
             l.field(tr("Recharge page"), tr("Optional link for remote top-up"), Field::MeterRechargeUrl, "http://…:18765/");
         }
     }
@@ -1448,7 +1461,18 @@ fn feeds(l: &mut List) {
     l.section(tr("Accounts"));
     l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
     l.section(tr("Electricity meter"));
-    l.field(tr("Service address"), tr("Local or Tailscale address of the meter API"), Field::MeterUrl, smooth_core::meter::DEFAULT_URL);
+    l.field(
+        tr("Meter or service address"),
+        tr("Bluetooth MAC / meter ID for direct read, or local / Tailscale URL"),
+        Field::MeterUrl,
+        "AA:BB:CC:DD:EE:FF / http://…",
+    );
+    l.field(
+        tr("Bluetooth sensors"),
+        tr("Optional Mijia MAC#bindkey list, comma-separated"),
+        Field::MeterSensors,
+        "Label=MAC#bindkey, …",
+    );
     l.field(tr("Recharge page"), tr("Optional link for remote top-up"), Field::MeterRechargeUrl, "http://…:18765/");
     let on = cfg.bar.zone(Island::Electricity).is_some();
     let sub = l.room(Island::Electricity);
@@ -1601,6 +1625,7 @@ mod tests {
             "feeds.github",
             "feeds.calendars",
             "feeds.meter_url",
+            "feeds.meter_sensors",
             "feeds.meter_recharge_url",
             "ai.sources",
             "ai.accounts",

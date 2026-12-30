@@ -5,6 +5,27 @@ use serde_json::Value;
 /// Default local service address for the meter bridge API.
 pub const DEFAULT_URL: &str = "http://127.0.0.1:8765";
 
+/// Maximum samples retained in the local BLE history cache.
+pub const HISTORY_LIMIT: usize = 3000;
+
+const FRAME_HEAD: u8 = 0x68;
+const FRAME_TAIL: u8 = 0x16;
+const DATA_OBFUSCATION: u8 = 0x33;
+const RESPONSE_DATA_ID: [u8; 4] = [0xFF, 0x04, 0x00, 0xEF];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MeterSource {
+    Ble([u8; 6]),
+    Http(String),
+    None,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct HistorySample {
+    pub queried_at: String,
+    pub kwh: f64,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LoadLevel {
     #[default]
@@ -75,6 +96,299 @@ impl MeterStatus {
     }
 }
 
+/// Parse a 6-byte BLE MAC from `AA:BB:CC:DD:EE:FF`, `AA-BB-CC-DD-EE-FF`, `ble://...`,
+/// 12-hex `AABBCCDDEEFF`, or a Nanshuo meter name `ZYAABBCCDDEEFF`.
+pub fn parse_ble_mac(raw: &str) -> Option<[u8; 6]> {
+    let s = raw.trim();
+    if s.is_empty() || s.starts_with("http://") || s.starts_with("https://") {
+        return None;
+    }
+    let s = s.strip_prefix("ble://").or_else(|| s.strip_prefix("BLE://")).unwrap_or(s).trim();
+    let s = s.strip_prefix("ZY").or_else(|| s.strip_prefix("zy")).unwrap_or(s);
+    let hex: String = s.chars().filter(|c| !matches!(c, ':' | '-' | ' ')).collect();
+    if hex.len() != 12 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut mac = [0u8; 6];
+    for i in 0..6 {
+        mac[i] = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(mac)
+}
+
+/// Format a 6-byte BLE MAC as uppercase colon-separated hex (`AA:BB:CC:DD:EE:FF`).
+pub fn format_mac(mac: [u8; 6]) -> String {
+    format!("{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5])
+}
+
+/// Convert a 6-byte BLE MAC into the 48-bit integer expected by WinRT `BluetoothLEDevice::FromBluetoothAddressAsync`.
+pub fn mac_to_u64(mac: [u8; 6]) -> u64 {
+    mac.into_iter().fold(0u64, |acc, b| (acc << 8) | b as u64)
+}
+
+/// Classify a configured meter source string into direct BLE, HTTP API, or empty.
+pub fn classify_source(raw: &str) -> MeterSource {
+    if let Some(mac) = parse_ble_mac(raw) {
+        return MeterSource::Ble(mac);
+    }
+    let url = normalize_url(raw);
+    if url.is_empty() {
+        MeterSource::None
+    } else {
+        MeterSource::Http(url)
+    }
+}
+
+/// Normalize a user-entered meter source (either a BLE MAC / meter ID or an HTTP/HTTPS service URL).
+pub fn normalize_source(raw: &str) -> String {
+    match classify_source(raw) {
+        MeterSource::Ble(mac) => format_mac(mac),
+        MeterSource::Http(url) => url,
+        MeterSource::None => String::new(),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SensorSpec {
+    pub label: String,
+    pub mac: [u8; 6],
+    pub bindkey: Option<[u8; 16]>,
+}
+
+/// Parse a 32-hex-char (16-byte) MiBeacon AES-CCM bindkey.
+pub fn parse_bindkey(raw: &str) -> Option<[u8; 16]> {
+    let hex: String = raw.trim().chars().filter(|c| !matches!(c, ' ' | '-' | ':')).collect();
+    if hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut key = [0u8; 16];
+    for i in 0..16 {
+        key[i] = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(key)
+}
+
+/// Parse an optional comma/semicolon-separated list of BLE indoor sensors:
+/// `MAC`, `Label=MAC`, `MAC#BINDKEY`, or `Label=MAC#BINDKEY`.
+pub fn parse_sensor_list(raw: &str, default_prefix: &str) -> Vec<SensorSpec> {
+    let mut out = Vec::new();
+    let mut seen = Vec::new();
+    for entry in raw.split([',', ';', '\n']) {
+        let item = entry.trim();
+        if item.is_empty() {
+            continue;
+        }
+        let (custom_label, rest) = match item.split_once('=') {
+            Some((l, r)) => (Some(l.trim()), r.trim()),
+            None => (None, item),
+        };
+        let (addr_part, key_part) = match rest.split_once('#') {
+            Some((a, k)) => (a.trim(), Some(k.trim())),
+            None => (rest, None),
+        };
+        let Some(mac) = parse_ble_mac(addr_part) else { continue };
+        if seen.contains(&mac) {
+            continue;
+        }
+        seen.push(mac);
+        let label = custom_label
+            .filter(|l| !l.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| format!("{default_prefix} {}", out.len() + 1));
+        let bindkey = key_part.and_then(parse_bindkey);
+        out.push(SensorSpec { label, mac, bindkey });
+    }
+    out
+}
+
+/// Parse decrypted (or plaintext) MiBeacon TLV objects for temperature (°C) and humidity (%).
+pub fn parse_mibeacon_objects(payload: &[u8]) -> (Option<f64>, Option<f64>) {
+    let (mut temp, mut hum) = (None, None);
+    let mut i = 0usize;
+    while i + 3 <= payload.len() {
+        let obj_id = u16::from_le_bytes([payload[i], payload[i + 1]]);
+        let len = payload[i + 2] as usize;
+        i += 3;
+        if i + len > payload.len() {
+            break;
+        }
+        let v = &payload[i..i + len];
+        i += len;
+        match (obj_id, len) {
+            (0x1004, 2) => {
+                let t = i16::from_le_bytes([v[0], v[1]]) as f64 / 10.0;
+                if (-40.0..=85.0).contains(&t) {
+                    temp = Some((t * 100.0).round() / 100.0);
+                }
+            }
+            (0x1006, 2) => {
+                let h = u16::from_le_bytes([v[0], v[1]]) as f64 / 10.0;
+                if (0.0..=100.0).contains(&h) {
+                    hum = Some((h * 10.0).round() / 10.0);
+                }
+            }
+            (0x100D, 4) => {
+                let t = i16::from_le_bytes([v[0], v[1]]) as f64 / 10.0;
+                let h = u16::from_le_bytes([v[2], v[3]]) as f64 / 10.0;
+                if (-40.0..=85.0).contains(&t) {
+                    temp = Some((t * 100.0).round() / 100.0);
+                }
+                if (0.0..=100.0).contains(&h) {
+                    hum = Some((h * 10.0).round() / 10.0);
+                }
+            }
+            // MiBeacon v5 (e.g. MJWSD06MMC): temperature in float32 (0x4801 / 0x4C01), humidity in uint8 or float32 (0x4802 / 0x4C08)
+            (0x4801 | 0x4C01, 4) => {
+                let t = f32::from_le_bytes([v[0], v[1], v[2], v[3]]) as f64;
+                if t.is_finite() && (-40.0..=85.0).contains(&t) {
+                    temp = Some((t * 100.0).round() / 100.0);
+                }
+            }
+            (0x4802 | 0x4C08, 1) => {
+                let h = v[0] as f64;
+                if (0.0..=100.0).contains(&h) {
+                    hum = Some(h);
+                }
+            }
+            (0x4802 | 0x4C08 | 0x4C02, 4) => {
+                let h = f32::from_le_bytes([v[0], v[1], v[2], v[3]]) as f64;
+                if h.is_finite() && (0.0..=100.0).contains(&h) {
+                    hum = Some((h * 10.0).round() / 10.0);
+                }
+            }
+            _ => {}
+        }
+    }
+    (temp, hum)
+}
+
+/// Build the read-only DLT645 query frame for a Nanshuo BLE meter MAC.
+pub fn build_dlt645_query(mac: [u8; 6]) -> [u8; 16] {
+    let mut frame = [
+        FRAME_HEAD, mac[5], mac[4], mac[3], mac[2], mac[1], mac[0], FRAME_HEAD, 0x11, 0x04, 0x32, 0x37, 0x33, 0x22, 0x00, FRAME_TAIL,
+    ];
+    let cs: u8 = frame[..14].iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
+    frame[14] = cs;
+    frame
+}
+
+/// Pull complete, checksum-valid DLT645 frames out of a streaming BLE notification buffer.
+pub fn extract_dlt645_frames(buffer: &mut Vec<u8>) -> Vec<Vec<u8>> {
+    let mut frames = Vec::new();
+    while buffer.len() >= 12 {
+        if buffer[0] != FRAME_HEAD || buffer[7] != FRAME_HEAD {
+            buffer.remove(0);
+            continue;
+        }
+        let data_len = buffer[9] as usize;
+        let total = 12 + data_len;
+        if buffer.len() < total {
+            break;
+        }
+        let candidate = &buffer[..total];
+        let cs = candidate[..total - 2].iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
+        if candidate[total - 1] != FRAME_TAIL || cs != candidate[total - 2] {
+            buffer.remove(0);
+            continue;
+        }
+        frames.push(buffer.drain(..total).collect());
+    }
+    frames
+}
+
+/// Validate a DLT645 response frame and extract remaining kWh (`payload[4..8] / 100.0`).
+pub fn decode_dlt645_kwh(frame: &[u8], expected_mac: [u8; 6]) -> Result<f64, String> {
+    if frame.len() < 12 || frame[0] != FRAME_HEAD || frame[7] != FRAME_HEAD {
+        return Err("Invalid DLT645 header".into());
+    }
+    let data_len = frame[9] as usize;
+    let total = 12 + data_len;
+    if frame.len() != total || frame[total - 1] != FRAME_TAIL {
+        return Err("Invalid DLT645 length or tail".into());
+    }
+    let cs = frame[..total - 2].iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
+    if cs != frame[total - 2] {
+        return Err("Invalid DLT645 checksum".into());
+    }
+    let mac = [frame[6], frame[5], frame[4], frame[3], frame[2], frame[1]];
+    if mac != expected_mac {
+        return Err(format!("Meter address mismatch: {}", format_mac(mac)));
+    }
+    let decoded: Vec<u8> = frame[10..10 + data_len].iter().map(|b| b.wrapping_sub(DATA_OBFUSCATION)).collect();
+    if decoded.len() < 12 || decoded[..4] != RESPONSE_DATA_ID {
+        return Err("Unexpected meter data identifier".into());
+    }
+    let payload = &decoded[4..];
+    let raw = u32::from_le_bytes([payload[4], payload[5], payload[6], payload[7]]);
+    Ok(raw as f64 / 100.0)
+}
+
+/// Decode the 5-byte Mijia `MJWSD06MMC` GATT reading (`ebe0ccc1-...`) into `(temperature_c, humidity_pct)`.
+pub fn parse_mijia_reading(raw: &[u8]) -> Option<(f64, f64)> {
+    if raw.len() < 5 {
+        return None;
+    }
+    let temp = i16::from_le_bytes([raw[0], raw[1]]) as f64 / 100.0;
+    let humidity = raw[2] as f64;
+    ((-40.0..=85.0).contains(&temp) && (0.0..=100.0).contains(&humidity)).then_some((temp, humidity))
+}
+
+/// Format local seconds (as returned by `smooth_platform::util::local_now`) into `YYYY-MM-DDTHH:MM:SS`.
+pub fn iso_from_local_secs(secs: i64) -> String {
+    let d = Date::of(secs);
+    let rem = secs.rem_euclid(DAY);
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}", d.y, d.m, d.d, rem / 3600, rem / 60 % 60, rem % 60)
+}
+
+/// Load locally stored meter samples (accepts both compact `{queried_at, kwh}` and `meter_history.json` entries).
+pub fn load_history_json(body: &str) -> Vec<HistorySample> {
+    let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(body) else { return vec![] };
+    let mut out = Vec::new();
+    for item in arr {
+        if let (Some(ts), Some(kwh)) = (read_text(&item, "queried_at"), read_kwh(&item)) {
+            if parse_iso_secs(&ts).is_some() {
+                out.push(HistorySample { queried_at: ts, kwh });
+            }
+        }
+    }
+    if out.len() > HISTORY_LIMIT {
+        out.drain(..out.len() - HISTORY_LIMIT);
+    }
+    out
+}
+
+/// Serialize locally stored meter samples into compact JSON.
+pub fn save_history_json(samples: &[HistorySample]) -> String {
+    let start = samples.len().saturating_sub(HISTORY_LIMIT);
+    let arr: Vec<Value> = samples[start..]
+        .iter()
+        .map(|s| serde_json::json!({ "queried_at": s.queried_at, "kwh": (s.kwh * 100.0).round() / 100.0 }))
+        .collect();
+    serde_json::to_string(&arr).unwrap_or_else(|_| "[]".into())
+}
+
+/// Build a full `MeterStatus` directly from local BLE history samples and sensor readings.
+pub fn status_from_history(history: &[HistorySample], sensors: Vec<EnvSensor>, last_error: Option<String>) -> MeterStatus {
+    let mut samples: Vec<Sample> = history
+        .iter()
+        .filter_map(|h| parse_iso_secs(&h.queried_at).map(|at| Sample { at, kwh: h.kwh }))
+        .collect();
+    samples.sort_by_key(|s| s.at);
+    samples.dedup_by_key(|s| s.at);
+
+    let last_entry = history.last();
+    let mut out = MeterStatus {
+        kwh: last_entry.map(|h| h.kwh).or_else(|| samples.last().map(|s| s.kwh)),
+        queried_at: last_entry.map(|h| h.queried_at.clone()),
+        last_error,
+        sensors,
+        samples: samples.len(),
+        ..Default::default()
+    };
+    compute_metrics(&mut out, &samples);
+    out
+}
+
 /// Normalize a user-entered HTTP/HTTPS service address.
 pub fn normalize_url(raw: &str) -> String {
     let trimmed = raw.trim().trim_end_matches('/');
@@ -106,8 +420,11 @@ pub fn query_endpoint(base: &str) -> Option<String> {
     Some(format!("{root}/api/query"))
 }
 
-/// Root web page URL for opening the dashboard in a browser.
+/// Root web page URL for opening the dashboard in a browser (HTTP mode only).
 pub fn web_url(base: &str) -> Option<String> {
+    if !matches!(classify_source(base), MeterSource::Http(_)) {
+        return None;
+    }
     let root = service_root(base)?;
     Some(format!("{root}/"))
 }
@@ -446,5 +763,61 @@ mod tests {
         assert_eq!(format_kwh_compact(128.44), "128");
         assert_eq!(format_watts(245.4), "245 W");
         assert_eq!(format_watts(1420.0), "1.42 kW");
+    }
+
+    #[test]
+    fn parses_ble_macs_and_builds_valid_dlt645_frames() {
+        let mac = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
+        assert_eq!(parse_ble_mac("11:22:33:44:55:66"), Some(mac));
+        assert_eq!(parse_ble_mac("11-22-33-44-55-66"), Some(mac));
+        assert_eq!(parse_ble_mac("ble://11:22:33:44:55:66"), Some(mac));
+        assert_eq!(parse_ble_mac("ZY112233445566"), Some(mac));
+        assert_eq!(parse_ble_mac("http://127.0.0.1:8765"), None);
+        assert_eq!(format_mac(mac), "11:22:33:44:55:66");
+        assert_eq!(mac_to_u64(mac), 0x1122_3344_5566);
+        assert_eq!(normalize_source("ZY112233445566"), "11:22:33:44:55:66");
+        assert_eq!(web_url("11:22:33:44:55:66"), None);
+
+        let q = build_dlt645_query(mac);
+        assert_eq!(q, [0x68, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x68, 0x11, 0x04, 0x32, 0x37, 0x33, 0x22, 0x08, 0x16]);
+
+        // Synthetic response representing 18.20 kWh (1820 = 0x0000071C) split across two BLE notifications.
+        let decoded_data: [u8; 12] = [0xFF, 0x04, 0x00, 0xEF, 0xAA, 0xBB, 0xCC, 0xDD, 0x1C, 0x07, 0x00, 0x00];
+        let mut frame = vec![FRAME_HEAD, mac[5], mac[4], mac[3], mac[2], mac[1], mac[0], FRAME_HEAD, 0x91, decoded_data.len() as u8];
+        frame.extend(decoded_data.iter().map(|b| b.wrapping_add(DATA_OBFUSCATION)));
+        let cs = frame.iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
+        frame.push(cs);
+        frame.push(FRAME_TAIL);
+
+        let mut stream = vec![0x00, 0xFF];
+        stream.extend_from_slice(&frame[..10]);
+        assert!(extract_dlt645_frames(&mut stream).is_empty());
+        stream.extend_from_slice(&frame[10..]);
+        let got = extract_dlt645_frames(&mut stream);
+        assert_eq!(got.len(), 1);
+        assert_eq!(decode_dlt645_kwh(&got[0], mac).unwrap(), 18.20);
+    }
+
+    #[test]
+    fn parses_mijia_reading_sensors_and_local_history() {
+        // 21.45 C (2145 = 0x0861), 48% RH, 2950 mV
+        assert_eq!(parse_mijia_reading(&[0x61, 0x08, 48, 0x86, 0x0B]), Some((21.45, 48.0)));
+        let sensors = parse_sensor_list("客厅=A4:C1:38:11:22:33#4d8f1373fb4d3bab557d0ebd1c78f8c4, A4:C1:38:44:55:66", "温湿度");
+        assert_eq!(sensors.len(), 2);
+        assert_eq!(sensors[0].label, "客厅");
+        assert!(sensors[0].bindkey.is_some());
+        assert_eq!(sensors[1].label, "温湿度 2");
+        assert!(sensors[1].bindkey.is_none());
+
+        let list = vec![
+            HistorySample { queried_at: "2026-12-20T20:00:00".into(), kwh: 35.00 },
+            HistorySample { queried_at: "2026-12-20T21:00:00".into(), kwh: 34.50 },
+        ];
+        let saved = save_history_json(&list);
+        let reloaded = load_history_json(&saved);
+        assert_eq!(reloaded, list);
+        let status = status_from_history(&reloaded, vec![], None);
+        assert_eq!(status.kwh, Some(34.50));
+        assert!((status.watts.unwrap() - 500.0).abs() < 1.0);
     }
 }

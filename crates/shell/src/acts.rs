@@ -1095,7 +1095,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Words | Field::Engine | Field::Github | Field::MeterUrl | Field::MeterRechargeUrl | Field::TimeFormat | Field::DateFormat => self.set_field(None),
+            Field::Name | Field::Words | Field::Engine | Field::Github | Field::MeterUrl | Field::MeterSensors | Field::MeterRechargeUrl | Field::TimeFormat | Field::DateFormat => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -1121,8 +1121,11 @@ impl App {
                 self.set(|c| c.feeds.github = name)
             }
             Field::MeterUrl => {
-                let url = smooth_core::meter::normalize_url(&t);
-                self.set(|c| c.feeds.meter_url = url)
+                let src = smooth_core::meter::normalize_source(&t);
+                self.set(|c| c.feeds.meter_url = src)
+            }
+            Field::MeterSensors => {
+                self.set(|c| c.feeds.meter_sensors = t)
             }
             Field::MeterRechargeUrl => {
                 let url = smooth_core::meter::normalize_url(&t);

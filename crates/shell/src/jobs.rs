@@ -8,7 +8,7 @@ use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
 use smooth_core::lyrics::{self, Song};
-use smooth_core::meter::{self, MeterStatus};
+use smooth_core::meter::{self, HistorySample, MeterSource, MeterStatus};
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, read_text, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
@@ -113,6 +113,8 @@ pub enum Msg {
     Events(u64, Vec<Event>),
     Github(u64, Vec<(Date, u8, u32)>),
     Meter(u64, Result<MeterStatus, String>),
+    MeterBle(u64, Result<Vec<HistorySample>, String>),
+    MeterSensor([u8; 6], Option<f64>, Option<f64>),
     Limits(Vec<Plan>, Found),
     /// One of the programs has answered, or a file with limits was written.
     MoreLimits,
@@ -543,32 +545,76 @@ pub fn github(link: &Link, user: &str) {
     });
 }
 
-pub fn meter(link: &Link, base_url: &str, force_query: bool) {
-    let endpoints = meter::status_endpoints(base_url);
-    if endpoints.is_empty() {
-        return;
-    }
-    let query_url = force_query.then(|| meter::query_endpoint(base_url)).flatten();
-    let (link, turn) = (link.clone(), METER.next());
-    thread("meter", move || {
-        if let Some(q) = query_url {
-            let _ = os::web::get_local_timeout(&q, 22_000);
-        }
-        let mut last_err = String::new();
-        for url in endpoints {
-            match os::web::get_local_timeout(&url, 6_000) {
-                Ok(body) => match meter::parse_status_json(&body) {
-                    Ok(status) => {
-                        link.send(Msg::Meter(turn, Ok(status)));
-                        return;
+/// Path of the locally persisted BLE electricity meter history file.
+pub fn meter_history_path() -> PathBuf {
+    data_dir().join("meter_history.json")
+}
+
+/// Load any saved local BLE history synchronously for instant display on boot.
+pub fn load_meter_history() -> Vec<HistorySample> {
+    std::fs::read_to_string(meter_history_path()).map(|s| meter::load_history_json(&s)).unwrap_or_default()
+}
+
+pub fn meter(link: &Link, source: &str, force_query: bool) {
+    match meter::classify_source(source) {
+        MeterSource::None => {}
+        MeterSource::Ble(mac) => {
+            let (link, turn) = (link.clone(), METER.next());
+            thread("meter-ble", move || {
+                match os::ble_meter::query_nanshuo_kwh(mac, 12_000) {
+                    Ok(kwh) => {
+                        let path = meter_history_path();
+                        let mut history = std::fs::read_to_string(&path).map(|s| meter::load_history_json(&s)).unwrap_or_default();
+                        let queried_at = meter::iso_from_local_secs(os::util::local_now());
+                        if history.last().is_some_and(|h| h.queried_at == queried_at) {
+                            if let Some(last) = history.last_mut() {
+                                last.kwh = kwh;
+                            }
+                        } else {
+                            history.push(HistorySample { queried_at, kwh });
+                        }
+                        if history.len() > meter::HISTORY_LIMIT {
+                            let drop_n = history.len() - meter::HISTORY_LIMIT;
+                            history.drain(..drop_n);
+                        }
+                        if let Some(parent) = path.parent() {
+                            let _ = std::fs::create_dir_all(parent);
+                        }
+                        let _ = smooth_core::store::write_atomic(&path, meter::save_history_json(&history).as_bytes());
+                        link.send(Msg::MeterBle(turn, Ok(history)));
                     }
-                    Err(e) => last_err = e,
-                },
-                Err(e) => last_err = e.message().to_string(),
-            }
+                    Err(e) => link.send(Msg::MeterBle(turn, Err(e))),
+                }
+            });
         }
-        link.send(Msg::Meter(turn, Err(if last_err.is_empty() { tr("Meter service unreachable").into() } else { last_err })));
-    });
+        MeterSource::Http(base_url) => {
+            let endpoints = meter::status_endpoints(&base_url);
+            if endpoints.is_empty() {
+                return;
+            }
+            let query_url = force_query.then(|| meter::query_endpoint(&base_url)).flatten();
+            let (link, turn) = (link.clone(), METER.next());
+            thread("meter", move || {
+                if let Some(q) = query_url {
+                    let _ = os::web::get_local_timeout(&q, 22_000);
+                }
+                let mut last_err = String::new();
+                for url in endpoints {
+                    match os::web::get_local_timeout(&url, 6_000) {
+                        Ok(body) => match meter::parse_status_json(&body) {
+                            Ok(status) => {
+                                link.send(Msg::Meter(turn, Ok(status)));
+                                return;
+                            }
+                            Err(e) => last_err = e,
+                        },
+                        Err(e) => last_err = e.message().to_string(),
+                    }
+                }
+                link.send(Msg::Meter(turn, Err(if last_err.is_empty() { tr("Meter service unreachable").into() } else { last_err })));
+            });
+        }
+    }
 }
 
 /// Where the status line command leaves what Claude Code told it about an account; the usual one has no name.

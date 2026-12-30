@@ -1,3 +1,11 @@
+# Smooth Desktop Personal 1.1.3
+
+2026-12-30
+
+- 电表组件新增**Windows 原生蓝牙（WinRT BLE）直连模式**，无需再单独运行外部 Python / 8765 后台服务，单靠 Smooth 即可独立读取电表电量、实时功率、预计可用时长与 24 小时功率趋势曲线。
+- 在“设置 → 任务栏组件 → 电表”或“设置 → 天气和账户”中，将“电表或服务地址”直接填写电表蓝牙 MAC 或表号即可启用直连模式（历史读数自动保存在本地 `%LOCALAPPDATA%\Smooth Desktop Personal\meter_history.json`）；填写 `http://` 地址仍保留原有的本地/Tailscale 接口模式。
+- 新增可选“蓝牙温湿度计”配置，通过 Windows 原生 `BCryptDecrypt`（AES-128-CCM）被动监听并解密米家 MiBeacon v5 广播，零额外依赖、低功耗实时显示室内温湿度。
+
 # Smooth Desktop Personal 1.1.2
 
 2026-12-30
