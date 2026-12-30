@@ -653,6 +653,14 @@ impl App {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
             }
+            Act::RefreshMeter => {
+                if !self.st.cfg.feeds.meter_url.is_empty() && !self.st.meter_busy {
+                    self.st.meter_busy = true;
+                    self.st.meter_error = None;
+                    self.dirty |= topic::ELECTRICITY;
+                    jobs::meter(&self.link, &self.st.cfg.feeds.meter_url, true);
+                }
+            }
             Act::RunDialog => self.run_dialog(),
             Act::Terminal(admin) => {
                 self.expect();
@@ -1087,7 +1095,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Words | Field::Engine | Field::Github | Field::TimeFormat | Field::DateFormat => self.set_field(None),
+            Field::Name | Field::Words | Field::Engine | Field::Github | Field::MeterUrl | Field::MeterRechargeUrl | Field::TimeFormat | Field::DateFormat => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -1111,6 +1119,14 @@ impl App {
             Field::Github => {
                 let name = feeds::github_user(&t).to_string();
                 self.set(|c| c.feeds.github = name)
+            }
+            Field::MeterUrl => {
+                let url = smooth_core::meter::normalize_url(&t);
+                self.set(|c| c.feeds.meter_url = url)
+            }
+            Field::MeterRechargeUrl => {
+                let url = smooth_core::meter::normalize_url(&t);
+                self.set(|c| c.feeds.meter_recharge_url = url)
             }
             _ => {}
         }

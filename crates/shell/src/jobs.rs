@@ -8,6 +8,7 @@ use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
 use smooth_core::lyrics::{self, Song};
+use smooth_core::meter::{self, MeterStatus};
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, read_text, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
@@ -39,6 +40,7 @@ pub static WEATHER: Turn = Turn(AtomicU64::new(0));
 pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
+pub static METER: Turn = Turn(AtomicU64::new(0));
 pub static DOCUMENTS: Turn = Turn(AtomicU64::new(0));
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
@@ -110,6 +112,7 @@ pub enum Msg {
     Here(u64, Option<(f64, f64)>),
     Events(u64, Vec<Event>),
     Github(u64, Vec<(Date, u8, u32)>),
+    Meter(u64, Result<MeterStatus, String>),
     Limits(Vec<Plan>, Found),
     /// One of the programs has answered, or a file with limits was written.
     MoreLimits,
@@ -537,6 +540,34 @@ pub fn github(link: &Link, user: &str) {
         if let Ok(t) = os::web::get(&url) {
             link.send(Msg::Github(turn, feeds::contributions(&t)));
         }
+    });
+}
+
+pub fn meter(link: &Link, base_url: &str, force_query: bool) {
+    let endpoints = meter::status_endpoints(base_url);
+    if endpoints.is_empty() {
+        return;
+    }
+    let query_url = force_query.then(|| meter::query_endpoint(base_url)).flatten();
+    let (link, turn) = (link.clone(), METER.next());
+    thread("meter", move || {
+        if let Some(q) = query_url {
+            let _ = os::web::get_local_timeout(&q, 22_000);
+        }
+        let mut last_err = String::new();
+        for url in endpoints {
+            match os::web::get_local_timeout(&url, 6_000) {
+                Ok(body) => match meter::parse_status_json(&body) {
+                    Ok(status) => {
+                        link.send(Msg::Meter(turn, Ok(status)));
+                        return;
+                    }
+                    Err(e) => last_err = e,
+                },
+                Err(e) => last_err = e.message().to_string(),
+            }
+        }
+        link.send(Msg::Meter(turn, Err(if last_err.is_empty() { tr("Meter service unreachable").into() } else { last_err })));
     });
 }
 

@@ -328,6 +328,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
+        Island::Electricity => tr("Electricity meter"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
     }
@@ -845,6 +846,10 @@ fn islands(l: &mut List) {
         }
         if i == Island::Desktops && now.is_some() {
             l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
+        }
+        if i == Island::Electricity && now.is_some() {
+            l.field(tr("Service address"), tr("Local or Tailscale address of the meter API"), Field::MeterUrl, smooth_core::meter::DEFAULT_URL);
+            l.field(tr("Recharge page"), tr("Optional link for remote top-up"), Field::MeterRechargeUrl, "http://…:18765/");
         }
     }
     // On an upright bar there is only room for the compact form.
@@ -1442,6 +1447,12 @@ fn feeds(l: &mut List) {
     l.note(tr("Holidays come the same way: from the .ics address of a calendar with those of your country."));
     l.section(tr("Accounts"));
     l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
+    l.section(tr("Electricity meter"));
+    l.field(tr("Service address"), tr("Local or Tailscale address of the meter API"), Field::MeterUrl, smooth_core::meter::DEFAULT_URL);
+    l.field(tr("Recharge page"), tr("Optional link for remote top-up"), Field::MeterRechargeUrl, "http://…:18765/");
+    let on = cfg.bar.zone(Island::Electricity).is_some();
+    let sub = l.room(Island::Electricity);
+    l.switch(tr("Show this island"), sub, on, Act::Set(Rc::new(move |c| c.bar.put(Island::Electricity, (!on).then_some(Zone::Right)))));
 }
 
 fn privacy(l: &mut List) {
@@ -1589,6 +1600,8 @@ mod tests {
             "weather.town",
             "feeds.github",
             "feeds.calendars",
+            "feeds.meter_url",
+            "feeds.meter_recharge_url",
             "ai.sources",
             "ai.accounts",
         ];

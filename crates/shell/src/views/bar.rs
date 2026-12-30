@@ -146,7 +146,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         };
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
-            Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
+            Island::Ai | Island::Electricity => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
@@ -225,6 +225,7 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             all.join(comma())
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Electricity => electricity_detail(st),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
             _ => resting(st),
@@ -258,6 +259,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
+        Island::Electricity => w("Electricity meter"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Start | Island::Tray | Island::Desktops => None,
@@ -925,6 +927,29 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(5.0);
             f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
         }
+        Island::Electricity if f.down => {
+            let (bolt, col, text) = electricity_bar(st, &c, true);
+            f.gap(3.0);
+            f.icon(g::BOLT, 14.0, bolt);
+            f.gap(2.0);
+            f.text(&text, 12.5, 600, col);
+            f.gap(3.0);
+        }
+        Island::Electricity => {
+            let (bolt, col, text) = electricity_bar(st, &c, false);
+            f.icon(g::BOLT, 14.0, bolt);
+            f.gap(6.0);
+            f.text(&text, 13.0, 600, col);
+            if st.cfg.bar.meters == Meters::Full {
+                if let Some(m) = &st.meter {
+                    if let Some(w) = m.watts {
+                        let wcol = if m.load_level == smooth_core::meter::LoadLevel::Surge { c.warn } else { c.dim };
+                        f.gap(7.0);
+                        f.text(&smooth_core::meter::format_watts(w), 12.0, 400, wcol);
+                    }
+                }
+            }
+        }
         Island::Wallpaper => {
             f.x = 5.0;
             let down = f.down;
@@ -947,6 +972,49 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
 fn week(st: &State, day: Date) -> (u32, [u8; 7]) {
     let on = |d: Date| st.github.iter().find(|x| x.0 == d);
     (on(day).map_or(0, |d| d.2), std::array::from_fn(|i| on(day.add(i as i64 - 6)).map_or(0, |d| d.1)))
+}
+
+fn electricity_bar(st: &State, c: &Palette, compact: bool) -> (Color, Color, String) {
+    if let Some(m) = &st.meter {
+        if let Some(kwh) = m.kwh {
+            let (bolt, col) = match m.severity() {
+                2 => (c.bad, c.bad),
+                1 => (c.warn, c.warn),
+                _ => (c.accent, c.text),
+            };
+            let text = if compact {
+                smooth_core::meter::format_kwh_compact(kwh)
+            } else {
+                format!("{} {}", smooth_core::meter::format_kwh_number(kwh), tr("kWh"))
+            };
+            return (bolt, col, text);
+        }
+    }
+    let bolt = if st.meter_error.is_some() { c.warn } else { c.faint };
+    let text = if compact { "–".into() } else { format!("– {}", tr("kWh")) };
+    (bolt, c.dim, text)
+}
+
+fn electricity_detail(st: &State) -> String {
+    let Some(m) = &st.meter else {
+        return st.meter_error.as_ref().map_or_else(String::new, |_| tr("Meter service unreachable").into());
+    };
+    let mut parts = Vec::new();
+    if let Some(kwh) = m.kwh {
+        parts.push(format!("{} {}", smooth_core::meter::format_kwh_number(kwh), tr("kWh")));
+    }
+    if let Some(w) = m.watts {
+        parts.push(smooth_core::meter::format_watts(w));
+    }
+    if let Some(h) = m.eta_hours {
+        parts.push(format!("{} {}", tr("Estimated left"), span((h * 3600.0).round() as i64)));
+    }
+    if let Some(s) = m.sensors.first() {
+        if let (Some(t), Some(rh)) = (s.temperature_c, s.humidity_pct) {
+            parts.push(format!("{t:.1}°C {:.0}%", rh));
+        }
+    }
+    parts.join(" · ")
 }
 
 /// Seconds since 1970 in UTC; the state keeps local time.

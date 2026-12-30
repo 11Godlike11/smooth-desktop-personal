@@ -13,6 +13,7 @@ use smooth_core::i18n::{self, tr};
 use smooth_core::ics::Event;
 use smooth_core::jumps::Group;
 use smooth_core::lyrics::{self, Line};
+use smooth_core::meter::MeterStatus;
 use smooth_core::release::{Release, Version};
 use smooth_core::start::{Folder, StartPins, Tile};
 use smooth_core::stash::{Sort, Stash};
@@ -174,6 +175,8 @@ pub enum Field {
     WifiPassword,
     Town,
     Github,
+    MeterUrl,
+    MeterRechargeUrl,
     Calendar,
     /// A file or address with limits.
     Limits,
@@ -377,6 +380,7 @@ pub enum Act {
     TrayMenu(usize),
     Wallpaper(String),
     ScreenDay(i64),
+    RefreshMeter,
     RunDialog,
     /// As administrator?
     Terminal(bool),
@@ -742,6 +746,9 @@ pub struct State {
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
+    pub meter: Option<MeterStatus>,
+    pub meter_error: Option<String>,
+    pub meter_busy: bool,
     pub update: Update,
     /// A small picture of the desktop of each screen.
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
@@ -948,6 +955,9 @@ impl State {
             accounts: vec![],
             found: Default::default(),
             github: vec![],
+            meter: None,
+            meter_error: None,
+            meter_busy: false,
             update: Update::default(),
             desktops: Default::default(),
             desks: Default::default(),

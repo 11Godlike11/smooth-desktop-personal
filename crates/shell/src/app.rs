@@ -121,6 +121,7 @@ pub enum Tick {
     Weather,
     Calendars,
     Github,
+    Meter,
     Limits,
     Agents,
     /// Has somebody else changed the settings file?
@@ -621,7 +622,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Meter, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.look_at_keyboard();
@@ -1128,6 +1129,16 @@ impl App {
                     self.after(Tick::Github, minutes * 60_000);
                 }
             }
+            Tick::Meter => {
+                let on_bar = self.st.cfg.bar.zone(Island::Electricity).is_some();
+                let open = self.panel() == Some(&What::Widget(Island::Electricity));
+                if !self.st.cfg.feeds.meter_url.is_empty() && (on_bar || open) {
+                    if !self.st.meter_busy {
+                        jobs::meter(&self.link, &self.st.cfg.feeds.meter_url, false);
+                    }
+                    self.after(Tick::Meter, if open { 15_000 } else { 30_000 });
+                }
+            }
             Tick::Limits => {
                 let by = match self.panel() {
                     Some(What::Widget(Island::Ai) | What::Settings(Page::Ai)) => Audience::Panel,
@@ -1266,7 +1277,7 @@ impl App {
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
-                for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
+                for t in [Tick::Weather, Tick::Calendars, Tick::Github, Tick::Meter] {
                     self.later(t, 8000);
                 }
                 let _ = self.to.net.send(net::Cmd::Refresh);
@@ -1876,6 +1887,7 @@ impl App {
             Msg::Towns(turn, _) | Msg::Here(turn, _) if !jobs::TOWNS.counts(turn) => {}
             Msg::Events(turn, _) if !jobs::CALENDARS.counts(turn) => {}
             Msg::Github(turn, _) if !jobs::GITHUB.counts(turn) => {}
+            Msg::Meter(turn, _) if !jobs::METER.counts(turn) => {}
             Msg::Weather(_, w) => match w {
                 Some(w) => {
                     st.weather = Some(w);
@@ -1902,6 +1914,19 @@ impl App {
                     st.github = v;
                     self.dirty |= topic::GITHUB;
                 }
+            }
+            Msg::Meter(_, res) => {
+                st.meter_busy = false;
+                match res {
+                    Ok(m) => {
+                        st.meter_error = None;
+                        st.meter = Some(m);
+                    }
+                    Err(e) => {
+                        st.meter_error = Some(e);
+                    }
+                }
+                self.dirty |= topic::ELECTRICITY;
             }
             Msg::Limits(accounts, found) => {
                 if st.found.codex_since != found.codex_since {
@@ -2901,6 +2926,7 @@ impl App {
                 self.st.screen_day = 0;
                 self.screen_time();
             }
+            What::Widget(Island::Electricity) => self.later(Tick::Meter, 0),
             What::Widget(i) if i.meter() => {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
@@ -2913,6 +2939,8 @@ impl App {
                     (Field::Words, &c.pill.words),
                     (Field::Engine, &c.search.own),
                     (Field::Github, &c.feeds.github),
+                    (Field::MeterUrl, &c.feeds.meter_url),
+                    (Field::MeterRechargeUrl, &c.feeds.meter_recharge_url),
                     (Field::TimeFormat, &c.status.time_format),
                     (Field::DateFormat, &c.status.date_format),
                 ] {
@@ -3778,6 +3806,15 @@ impl App {
             self.st.github.clear();
             jobs::GITHUB.next();
             self.later(Tick::Github, 0);
+        }
+        if was.feeds.meter_url != now.feeds.meter_url {
+            self.st.meter = None;
+            self.st.meter_error = None;
+            self.st.meter_busy = false;
+            jobs::METER.next();
+            self.later(Tick::Meter, 0);
+        } else if now.bar.zone(Island::Electricity).is_some() && was.bar.zone(Island::Electricity).is_none() {
+            self.later(Tick::Meter, 0);
         }
         if was.bar.app_order != now.bar.app_order && now.bar.app_order.is_empty() {
             self.st.order.clear();

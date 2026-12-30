@@ -224,6 +224,7 @@ pub enum Island {
     Ai,
     Github,
     ScreenTime,
+    Electricity,
     Wallpaper,
     Tray,
     Desktops,
@@ -244,6 +245,7 @@ impl Island {
         Island::Ai,
         Island::Github,
         Island::ScreenTime,
+        Island::Electricity,
         Island::Wallpaper,
         Island::Tray,
         Island::Desktops,
@@ -1109,6 +1111,10 @@ pub struct Games {
 pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
+    /// Local or Tailscale address of the electricity meter API.
+    pub meter_url: String,
+    /// Optional remote recharge page URL opened from the electricity meter panel.
+    pub meter_recharge_url: String,
     pub clipboard: bool,
     /// Leave out what looks like a key, a token or a private key.
     pub skip_secrets: bool,
@@ -1381,7 +1387,16 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true, skip_secrets: true, forget_days: 0, remember: Stash::OTHERS }
+        Self {
+            github: String::new(),
+            calendars: vec![],
+            meter_url: crate::meter::DEFAULT_URL.into(),
+            meter_recharge_url: String::new(),
+            clipboard: true,
+            skip_secrets: true,
+            forget_days: 0,
+            remember: Stash::OTHERS,
+        }
     }
 }
 
@@ -1531,6 +1546,8 @@ impl Config {
         self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);
         self.home.timers = self.home.timers.map(|m| m.clamp(1, 180));
         self.feeds.remember = self.feeds.remember.clamp(10, 1000);
+        self.feeds.meter_url = crate::meter::normalize_url(&self.feeds.meter_url);
+        self.feeds.meter_recharge_url = crate::meter::normalize_url(&self.feeds.meter_recharge_url);
     }
     /// The settings after somebody else changed the file. `None` while it is not whole: an editor may be halfway through, and a slip
     /// must not throw away what is in use.

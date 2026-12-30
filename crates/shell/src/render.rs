@@ -144,6 +144,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-electricity" => {
+            st.cfg.bar.left = vec![Island::Memory, Island::Cpu, Island::Disk];
+            st.cfg.bar.order = vec![Island::Start, Island::Apps];
+            st.cfg.bar.right = vec![Island::Electricity, Island::Ai, Island::Pill, Island::Status, Island::ShowDesktop];
+            st.cfg.feeds.meter_recharge_url = "http://127.0.0.1:18765/".into();
+            return Some(vec![]);
+        }
         "bar-personal" | "bar-personal-moved" => {
             st.cfg.bar.left.clear();
             st.cfg.bar.order = vec![Island::Apps, Island::Desktops, Island::Pill, Island::Status];
@@ -1270,6 +1277,28 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     ];
     st.found = crate::jobs::Found { t3: Some(2), claude: true, copilot: true, opencode: true, ..Default::default() };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
+    st.meter = Some(smooth_core::meter::MeterStatus {
+        kwh: Some(34.29),
+        queried_at: Some("2026-05-14T16:28:00".into()),
+        last_error: None,
+        relay_holding: false,
+        watts: Some(245.0),
+        avg_watts_24h: Some(242.0),
+        used_1h: Some(0.25),
+        used_24h: Some(5.82),
+        eta_hours: Some(141.5),
+        load_level: smooth_core::meter::LoadLevel::Normal,
+        load_ratio: Some(1.01),
+        sparkline: (0..24).map(|i| (0.28 + 0.45 * ((i as f32 * 0.45).sin() * 0.5 + 0.5) + if i == 18 { 0.25 } else { 0.0 }).min(1.0)).collect(),
+        sparkline_peak_w: 620.0,
+        sparkline_hours: 24.0,
+        sensors: vec![
+            smooth_core::meter::EnvSensor { label: "温湿度 1".into(), temperature_c: Some(21.4), humidity_pct: Some(48.0), queried_at: None },
+            smooth_core::meter::EnvSensor { label: "温湿度 2".into(), temperature_c: Some(20.8), humidity_pct: Some(52.0), queried_at: None },
+        ],
+        samples: 288,
+    });
+    st.cfg.feeds.meter_recharge_url = "http://127.0.0.1:18765/".into();
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {
             st.screen.add(day.add(-d), a, 900 * (5 - i as i64) + d * 700);

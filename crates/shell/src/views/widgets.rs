@@ -45,6 +45,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
+            Island::Electricity => electricity_size(st, max),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Tray => super::quick::tray_size(st, ctx),
             Island::Apps => {
@@ -161,6 +162,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
         Island::ScreenTime => screen(ui, a),
+        Island::Electricity => electricity(ui, a),
         Island::Wallpaper => {
             title(ui, &mut a, tr("Wallpaper"), "");
             a.cut_top(4.0);
@@ -680,6 +682,202 @@ fn screen(ui: &mut Ui, mut a: Rect) {
     }
 }
 
+fn electricity_size(st: &State, max: f32) -> (f32, f32) {
+    let Some(m) = &st.meter else {
+        return (368.0, 248.0f32.min(max));
+    };
+    let mut h = PAD * 2.0 + 34.0 + 108.0 + 10.0 + 124.0 + 10.0 + 34.0;
+    if !m.sensors.is_empty() {
+        h += 68.0 + 10.0;
+    }
+    if st.meter_error.is_some() || m.last_error.is_some() {
+        h += 24.0;
+    }
+    (384.0, h.min(max))
+}
+
+fn electricity(ui: &mut Ui, mut a: Rect) {
+    use smooth_core::meter::{self, LoadLevel};
+    let (st, c) = (ui.st, ui.c);
+
+    // Header row: title, updated timestamp, quick refresh and settings buttons.
+    let mut head = a.cut_top(28.0);
+    a.cut_top(6.0);
+    ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Feeds)));
+    head.cut_right(4.0);
+    ui.icon_button(
+        head.cut_right(30.0).center(28.0, 28.0),
+        g::REFRESH,
+        if st.meter_busy { tr("Reading…") } else { tr("Read now") },
+        Act::RefreshMeter,
+    );
+    head.cut_right(6.0);
+    let stamp = if st.meter_busy {
+        tr("Reading…").to_string()
+    } else if let Some(clock) = st.meter.as_ref().and_then(|m| m.updated_clock()) {
+        tr("Updated at {}").replace("{}", &clock)
+    } else {
+        String::new()
+    };
+    if !stamp.is_empty() {
+        let w = ui.p.measure(&stamp, 11.5, 400) + 10.0;
+        ui.right(&stamp, head.cut_right(w), 11.5, 400, c.dim);
+    }
+    ui.text(tr("Electricity meter"), head, 15.0, 600, c.text);
+
+    let Some(m) = &st.meter else {
+        let foot = a.cut_bottom(34.0);
+        a.cut_bottom(10.0);
+        let sub = st.meter_error.as_deref().unwrap_or(tr("Check that the local meter API is running"));
+        ui.empty(a, g::BOLT, tr("Meter service unreachable"), sub);
+        let cols = foot.columns(2, 8.0);
+        ui.button(cols[0], Some(g::REFRESH), if st.meter_busy { tr("Reading…") } else { tr("Read now") }, Kind::Primary, Act::RefreshMeter);
+        ui.button(cols[1], Some(g::SETTINGS), tr("Settings"), Kind::Normal, Act::Open(What::Settings(Page::Feeds)));
+        return;
+    };
+
+    let sev = m.severity();
+    let accent_col = match sev {
+        2 => c.bad,
+        1 => c.warn,
+        _ => c.good,
+    };
+
+    // Hero card: remaining kWh, status badge, capacity progress bar, live watts and ETA.
+    let hero = a.cut_top(108.0);
+    a.cut_top(10.0);
+    ui.card(hero);
+    let mut hq = hero.inset(16.0, 13.0);
+    let mut top = hq.cut_top(38.0);
+    let (badge_text, badge_col) = if sev == 2 {
+        (tr("Critical electricity"), c.bad)
+    } else if sev == 1 {
+        (tr("Low electricity"), c.warn)
+    } else if m.relay_holding {
+        (tr("Relay busy"), c.warn)
+    } else if m.load_level == LoadLevel::Surge {
+        (tr("Load surge"), c.warn)
+    } else if m.load_level == LoadLevel::Elevated {
+        (tr("High load"), c.warn)
+    } else {
+        (tr("Power normal"), c.good)
+    };
+    let bw = (ui.p.measure(badge_text, 11.5, 600) + 18.0).max(52.0);
+    let badge = rect(top.right() - bw, top.cy() - 12.0, bw, 24.0);
+    ui.p.fill(badge, 12.0, badge_col.alpha(0.16));
+    ui.center(badge_text, badge, 11.5, 600, badge_col);
+    top.cut_right(bw + 8.0);
+
+    let kwh_text = m.kwh.map(meter::format_kwh_number).unwrap_or_else(|| "–".into());
+    let num_w = ui.p.measure(&kwh_text, 30.0, 600) + 4.0;
+    let val_col = match sev {
+        2 => c.bad,
+        1 => c.warn,
+        _ => c.text,
+    };
+    ui.text(&kwh_text, top.cut_left(num_w), 30.0, 600, val_col);
+    ui.text(tr("kWh"), rect(top.x + 2.0, top.y + 11.0, top.w, 22.0), 13.5, 500, c.dim);
+
+    hq.cut_top(8.0);
+    let bar = hq.cut_top(7.0);
+    ui.p.fill(bar, 3.5, c.track);
+    let ratio = m.level_ratio();
+    if ratio > 0.0 {
+        ui.p.fill(rect(bar.x, bar.y, (bar.w * ratio).max(bar.h), bar.h), 3.5, accent_col);
+    }
+
+    hq.cut_top(10.0);
+    let meta = hq.cut_top(20.0);
+    let watts_str = m.watts.map(meter::format_watts).unwrap_or_else(|| "–".into());
+    let eta_str = m.eta_hours.map(|h| span((h * 3600.0).round() as i64)).unwrap_or_else(|| "–".into());
+    let left_label = tr("Live power");
+    let lw = ui.p.measure(left_label, 12.0, 400) + 6.0;
+    ui.text(left_label, rect(meta.x, meta.y, lw, meta.h), 12.0, 400, c.dim);
+    ui.text(&watts_str, rect(meta.x + lw, meta.y, meta.w * 0.5 - lw, meta.h), 12.5, 600, if m.load_level != LoadLevel::Normal { c.warn } else { c.text });
+    let eta_col = match sev {
+        2 => c.bad,
+        1 => c.warn,
+        _ => c.text,
+    };
+    let eta_val_w = ui.p.measure(&eta_str, 12.5, 600) + 2.0;
+    let eta_lbl = tr("Estimated left");
+    let eta_lbl_w = ui.p.measure(eta_lbl, 12.0, 400) + 6.0;
+    ui.right(&eta_str, rect(meta.right() - eta_val_w, meta.y, eta_val_w, meta.h), 12.5, 600, eta_col);
+    ui.right(eta_lbl, rect(meta.right() - eta_val_w - eta_lbl_w, meta.y, eta_lbl_w, meta.h), 12.0, 400, c.dim);
+
+    // 24h power trend card.
+    let trend = a.cut_top(124.0);
+    a.cut_top(10.0);
+    ui.card(trend);
+    let mut tq = trend.inset(14.0, 11.0);
+    let mut thead = tq.cut_top(18.0);
+    if m.sparkline_peak_w > 0.0 {
+        let peak = tr("Peak {}").replace("{}", &meter::format_watts(m.sparkline_peak_w));
+        let pw = ui.p.measure(&peak, 11.5, 400) + 4.0;
+        ui.right(&peak, thead.cut_right(pw), 11.5, 400, c.faint);
+    }
+    ui.text(tr("24 h power trend"), thead, 12.0, 600, c.dim);
+    let chart_r = tq.cut_top(60.0).inset(0.0, 5.0);
+    if m.sparkline.len() >= 2 {
+        let curve_col = if m.load_level == LoadLevel::Surge { c.warn } else { c.accent };
+        ui.p.chart(chart_r, &m.sparkline, 2.0, curve_col, true);
+    } else {
+        ui.center(tr("No numbers yet"), chart_r, 12.0, 400, c.faint);
+    }
+    tq.cut_top(4.0);
+    let foot_meta = tq.cut_top(20.0);
+    let u1 = m.used_1h.map(|v| format!("{v:.2} {}", tr("kWh"))).unwrap_or_else(|| "–".into());
+    let u24 = m.used_24h.map(|v| format!("{v:.2} {}", tr("kWh"))).unwrap_or_else(|| "–".into());
+    let s1 = format!("{}  {u1}", tr("Last 1 h"));
+    let s24 = format!("{}  {u24}", tr("Last 24 h"));
+    ui.text(&s1, foot_meta, 12.0, 500, c.dim);
+    ui.right(&s24, foot_meta, 12.0, 500, c.dim);
+
+    // Indoor temperature & humidity sensors (Mijia).
+    if !m.sensors.is_empty() {
+        let row = a.cut_top(68.0);
+        a.cut_top(10.0);
+        let shown: Vec<_> = m.sensors.iter().take(3).collect();
+        for (sr, sensor) in row.columns(shown.len(), 10.0).into_iter().zip(shown) {
+            ui.card(sr);
+            let mut sq = sr.inset(13.0, 10.0);
+            ui.text(&sensor.label, sq.cut_top(18.0), 11.5, 500, c.dim);
+            sq.cut_top(4.0);
+            let val_r = sq.cut_top(26.0);
+            let temp = sensor.temperature_c.map(|t| format!("{t:.1}°C")).unwrap_or_else(|| "–".into());
+            ui.text(&temp, val_r, 17.0, 600, c.text);
+            if let Some(rh) = sensor.humidity_pct {
+                ui.right(&format!("{rh:.0}%"), rect(val_r.x, val_r.y + 4.0, val_r.w, 20.0), 13.0, 600, c.accent);
+            }
+        }
+    }
+
+    // Subtle warning strip if the latest refresh failed while showing cached data.
+    if let Some(err) = st.meter_error.as_deref().or(m.last_error.as_deref()) {
+        let err_r = a.cut_top(18.0);
+        a.cut_top(6.0);
+        ui.text(err, err_r, 11.5, 400, c.warn);
+    }
+
+    // Footer action buttons.
+    let foot = a.cut_top(34.0);
+    let mut actions: Vec<(char, &'static str, Kind, Act)> = vec![(
+        g::REFRESH,
+        if st.meter_busy { tr("Reading…") } else { tr("Read now") },
+        Kind::Primary,
+        Act::RefreshMeter,
+    )];
+    if let Some(web) = meter::web_url(&st.cfg.feeds.meter_url) {
+        actions.push((g::GLOBE, tr("Web panel"), Kind::Normal, Act::Url(web)));
+    }
+    if !st.cfg.feeds.meter_recharge_url.is_empty() {
+        actions.push((g::BOLT, tr("Recharge"), Kind::Normal, Act::Url(st.cfg.feeds.meter_recharge_url.clone())));
+    }
+    for (br, (icon, label, kind, act)) in foot.columns(actions.len(), 8.0).into_iter().zip(actions) {
+        ui.button(br, Some(icon), label, kind, act);
+    }
+}
+
 /// A preview represents the whole app. Never guess between two sessions or use the current player as a fallback.
 fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
     if !st.cfg.home.media || st.players.is_empty() {
@@ -929,6 +1127,40 @@ mod tests {
         st.cfg.home.media = true;
         ctx.h = 300.0;
         assert_eq!(size(&st, ctx, &what).1, 210.0);
+    }
+
+    #[test]
+    fn electricity_widget_renders_both_live_and_offline_states() {
+        let easel = Easel::new();
+        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let what = What::Widget(Island::Electricity);
+        let mut st = example();
+        st.meter_error = Some("connection refused".into());
+        let off_size = size(&st, ctx, &what);
+        let off_out = easel.draw(&st, ctx, off_size, |ui| draw(ui, &what));
+        assert!(off_out.spots.iter().any(|s| matches!(s.act, Act::RefreshMeter)));
+
+        st.meter_error = None;
+        st.cfg.feeds.meter_recharge_url = "http://127.0.0.1:18765/".into();
+        st.meter = Some(smooth_core::meter::MeterStatus {
+            kwh: Some(8.4),
+            queried_at: Some("2026-12-24T12:30:00".into()),
+            watts: Some(320.0),
+            used_1h: Some(0.32),
+            used_24h: Some(6.10),
+            eta_hours: Some(20.0),
+            sparkline: vec![0.3, 0.5, 0.8, 0.4],
+            sparkline_peak_w: 500.0,
+            sparkline_hours: 24.0,
+            sensors: vec![smooth_core::meter::EnvSensor { label: "Sensor 1".into(), temperature_c: Some(22.0), humidity_pct: Some(45.0), queried_at: None }],
+            ..Default::default()
+        });
+        let on_size = size(&st, ctx, &what);
+        assert!(on_size.1 > off_size.1);
+        let on_out = easel.draw(&st, ctx, on_size, |ui| draw(ui, &what));
+        assert!(on_out.spots.iter().any(|s| matches!(s.act, Act::RefreshMeter)));
+        assert!(on_out.spots.iter().any(|s| matches!(&s.act, Act::Url(u) if u == "http://127.0.0.1:18765/")));
+        assert!(on_out.spots.iter().all(|s| s.r.bottom() <= on_size.1 - PAD + 1.0));
     }
 
     #[test]
