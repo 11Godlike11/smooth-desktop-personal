@@ -54,18 +54,30 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         items.retain(|i| i.kind != Island::Pill);
     }
     // The apps take what the others leave.
-    let always = if bar.recycle_bin { bar::SLOT } else { 0.0 };
     let owner = grown.map(|(i, _)| i);
     let (n, titles) = (st.tasks_on(ctx.monitor).len(), bar::titles(st, *ctx).1);
     if n == 0 && !bar.recycle_bin {
         items.retain(|i| i.kind != Island::Apps);
     }
+    let has_apps = items.iter().any(|i| i.kind == Island::Apps);
+    let padding = 10.0 + if bar.recycle_bin { bar::SLOT } else { 0.0 };
+    // fit_apps always allows at least one slot, even when it is just the overflow button.
+    // Budget that slot before deciding how many optional widgets can stay on screen.
+    let minimum = padding + if n > 0 { bar::SLOT } else { 0.0 };
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + always, width - margin * 2.0 - others - titles);
-        ctx.apps = fit_apps(n, bar::SLOT, least, room);
-        if ctx.apps >= n.min(4) && room >= least {
-            break;
+        let room = width - margin * 2.0 - others;
+        if has_apps {
+            ctx.apps = fit_apps(n, bar::SLOT, padding, room - titles);
+            if ctx.apps >= n.min(4) && room - titles >= minimum {
+                break;
+            }
+        } else {
+            ctx.apps = 0;
+            // Without Apps, the last neighbour does not need a trailing gap.
+            if room + GAP >= 0.0 {
+                break;
+            }
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first. What only is to be
         // clicked goes after all that is to be read.
@@ -625,7 +637,7 @@ mod tests {
             let size = edge.turn((w, 900.0));
             let mut ctx = screen(size.0, size.1).0;
             let v = islands(&st, &sh, &mut ctx, None);
-            for must in [Island::Pill, Island::Status, Island::Apps] {
+            for must in [Island::Pill, Island::Status, Island::Apps, Island::Start] {
                 assert!(v.iter().any(|i| i.0 == must), "{must:?} on {w}");
             }
             let (first, last) = (edge.seat(size, v[0].1), edge.seat(size, v[v.len() - 1].1));
