@@ -4,8 +4,11 @@ use crate::state::*;
 use smooth_compose::reading::starts_rtl;
 use smooth_compose::{Align, Bitmap, Painter, TextStyle};
 use smooth_core::color::{Color, Palette};
+use smooth_core::config::StartButton;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
+
+mod start_logo;
 
 pub mod g {
     //! Glyphs of Segoe Fluent Icons.
@@ -203,15 +206,13 @@ pub enum Drawn {
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
-    /// The mark of Start.
-    Mark,
-    /// The same as four plain squares.
-    Squares,
+    /// A vector Start button. A custom picture uses Icon like any other image.
+    Start(StartButton),
 }
 impl Drawn {
-    /// Whether it is the sign of Start, which turns while that is open.
+    /// Only Smooth's own mark turns. Tilted or shaded window panes keep their orientation.
     pub fn turns(&self) -> bool {
-        matches!(self, Drawn::Mark | Drawn::Squares)
+        matches!(self, Drawn::Start(StartButton::Smooth))
     }
 }
 impl PartialEq for Drawn {
@@ -220,7 +221,7 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
-            (Drawn::Mark, Drawn::Mark) | (Drawn::Squares, Drawn::Squares) => true,
+            (Drawn::Start(a), Drawn::Start(b)) => a == b,
             _ => false,
         }
     }
@@ -601,18 +602,7 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
-        // Four drops around a point, or four squares; the same in every language.
-        Drawn::Mark | Drawn::Squares => {
-            for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let s = r.h * 0.285;
-                let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-                let (round, colour) = match d {
-                    Drawn::Squares => (0.0, c.text),
-                    _ => (s * 0.38, if (dx * dy > 0.0) != p.mirrored() { c.accent } else { c.accent.mix(c.text, 0.55) }),
-                };
-                p.fill(q, round, colour);
-            }
-        }
+        Drawn::Start(style) => start_logo::draw(p, c, *style, r),
     }
 }
 

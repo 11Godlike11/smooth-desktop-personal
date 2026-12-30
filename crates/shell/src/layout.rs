@@ -36,7 +36,7 @@ pub fn mirrored(st: &State) -> bool {
 /// in `ctx.apps`. `grown`: an island that has turned into a panel of that size; the others make room for it. Beside an
 /// upright bar there is room enough without that.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
-    let bar = &st.cfg.bar;
+    let bar = st.bar_layout();
     let (edge, margin) = (bar.edge, bar.distance);
     let (width, grown) = (edge.turn((ctx.w, ctx.h)).0, grown.filter(|_| !edge.upright()));
     let order: Vec<_> = st.islands_on(ctx.monitor).collect();
@@ -79,6 +79,14 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     if let Some((i, s)) = grown {
         // A panel stays over its island. At an end of the bar it opens towards the middle, and next to the pill away from that.
         let hold = match bar.zone(i) {
+            // Expanding Start replaces Apps. Anchor at the end containing the logo, even after reordering.
+            _ if i == Island::Apps => {
+                if bar.start_on_left {
+                    0.0
+                } else {
+                    1.0
+                }
+            }
             Some(Zone::Left) => 0.0,
             Some(Zone::Right) => 1.0,
             _ if bar.zone(Island::Pill) != Some(Zone::Middle) => 0.5,

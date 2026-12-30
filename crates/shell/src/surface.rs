@@ -790,9 +790,9 @@ impl Page {
                         l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
                         holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
                     }
-                    if fresh {
-                        // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if s.draw.turns() { (0.5, 0.5) } else { edge.anchor() };
+                    if fresh || changed && s.key == views::bar::START {
+                        // Keep the pivot stable when switching between pictures and the rotating Smooth mark.
+                        let ground = if s.key == views::bar::START { (0.5, 0.5) } else { edge.anchor() };
                         l.visual.SetCenterPoint(Vector3 { X: r.w * ground.0, Y: r.h * ground.1, Z: 0.0 })?;
                     }
                     if fresh && s.magnify {
@@ -1173,6 +1173,8 @@ pub struct Surface {
     key: views::Key,
     /// The list under the chrome changed since anyone asked: places have new numbers.
     pub swapped: bool,
+    /// The island is resting on an opaque shelf. A panel expanding out of it has its own material.
+    pub on_shelf: bool,
     pub glass: Glass,
     pub page: Page,
     old: Vec<(Page, Instant)>,
@@ -1187,9 +1189,13 @@ impl Surface {
         if matches!(what, What::Menu(_) | What::StartFolder(_)) {
             glass.over()?;
         }
-        glass.style(style, &cx.st.pal)?;
+        if matches!(what, What::Tip(_)) {
+            glass.style(&style.opaque(false), &cx.st.pal)?;
+        } else {
+            glass.style(style, &cx.st.pal)?;
+        }
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what, cx.ctx.monitor), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what, cx.ctx.monitor), swapped: false, on_shelf: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
@@ -1279,7 +1285,12 @@ impl Surface {
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
-        self.glass.style(style, &cx.st.pal)?;
+        if matches!(self.what, What::Tip(_)) {
+            self.glass.style(&style.opaque(false), &cx.st.pal)?;
+        } else {
+            self.glass.style(style, &cx.st.pal)?;
+        }
+        self.on_shelf = false;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }

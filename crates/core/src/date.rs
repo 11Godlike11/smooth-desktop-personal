@@ -119,6 +119,55 @@ fn time(minutes: i64, h24: bool, seconds: String) -> String {
     }
 }
 
+/// A deliberately small set of Windows-style fields. The date and time use separate patterns,
+/// so mm can never be confused with MM. Punctuation and non-Latin units pass through untouched.
+fn pattern(text: &str, mut token: impl FnMut(char, usize) -> Option<String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let mut n = 1;
+        while chars.next_if_eq(&c).is_some() {
+            n += 1;
+        }
+        if let Some(value) = token(c, n) {
+            out.push_str(&value);
+        } else {
+            out.extend(std::iter::repeat_n(c, n));
+        }
+    }
+    out
+}
+
+/// Gregorian date, with weekday names in the selected language.
+pub fn bar_date(day: Date, format: &str) -> String {
+    let format = if format.is_empty() { "yyyy-MM-dd ddd" } else { format };
+    pattern(format, |c, n| match (c, n) {
+        ('y', 4) => Some(format!("{:04}", day.y)),
+        ('y', 2) => Some(format!("{:02}", day.y.rem_euclid(100))),
+        ('M', 1 | 2) => Some(format!("{:0n$}", day.m)),
+        ('d', 1 | 2) => Some(format!("{:0n$}", day.d)),
+        ('d', 3) => Some(crate::i18n::weekday_alone(day.weekday()).into()),
+        ('d', 4) => Some(crate::i18n::weekday(day.weekday()).into()),
+        _ => None,
+    })
+}
+
+pub fn bar_time(secs: i64, format: &str) -> String {
+    let s = secs.rem_euclid(DAY);
+    let h = s / 3600;
+    pattern(format, |c, n| {
+        let v = match (c, n) {
+            ('H', 1 | 2) => h,
+            ('h', 1 | 2) => (h + 11) % 12 + 1,
+            ('m', 1 | 2) => s / 60 % 60,
+            ('s', 1 | 2) => s % 60,
+            ('t', 2) => return Some(crate::i18n::half_day(h >= 12).replace("{}", "").trim().into()),
+            _ => return None,
+        };
+        Some(format!("{v:0n$}"))
+    })
+}
+
 /// `1:05`, `1:02:03`.
 pub fn countdown(secs: i64) -> String {
     let s = secs.max(0);
@@ -164,6 +213,20 @@ pub fn exact(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bar_patterns_format_midnight_noon_seconds_and_local_dates() {
+        let leap = Date::new(2024, 2, 29);
+        assert_eq!(bar_date(leap, "yyyy年M月d日"), "2024年2月29日");
+        // The global locale can change in parallel tests.
+        assert!(bar_date(leap, "yy/MM/dd ddd").strip_prefix("24/02/29 ").is_some_and(|day| !day.is_empty()));
+        assert!(bar_date(leap, "").strip_prefix("2024-02-29 ").is_some_and(|day| !day.is_empty()));
+        assert_eq!(bar_time(0, "HH:mm:ss"), "00:00:00");
+        assert_eq!(bar_time(0, "hh:mm"), "12:00");
+        assert_eq!(bar_time(12 * 3600, "h:mm"), "12:00");
+        assert_eq!(bar_time(13 * 3600 + 127, "h:mm:ss"), "1:02:07");
+        assert_eq!(bar_time(-1, "H时m分s秒"), "23时59分59秒");
+        assert!(bar_time(3600, "tt h:mm").ends_with(" 1:00"));
+    }
     #[test]
     fn a_reminder_comes_once_and_not_too_late() {
         let (start, ten) = (36_000, 600);

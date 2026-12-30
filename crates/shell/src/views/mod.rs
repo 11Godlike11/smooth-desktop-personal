@@ -275,7 +275,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 a.cut_left(9.0);
                 ui.p.fill(a.cut_left(16.0).center(16.0, 16.0), 5.0, c);
             }
-            ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text)
+            ui.p.centred_label(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text)
         }
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),

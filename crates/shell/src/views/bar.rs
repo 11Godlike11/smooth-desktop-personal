@@ -655,9 +655,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             if let Some(l) = st.keyboard.layout() {
                 chunk(f, tr("Keyboard language"), l.name.clone(), Some(l.name.clone()), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
-                    // As wide as the widest of them, so that the clock stays where it is.
-                    let widest = st.keyboard.layouts.iter().map(|l| l.short.as_str()).max_by(|a, b| f.wide(a, 12.5, 600).total_cmp(&f.wide(b, 12.5, 600)));
-                    f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
+                    // Give the IME sign the same centred slot as the widest keyboard label.
+                    // It must not inherit the left edge or baseline of the reserved Latin letters.
+                    let sign = st.keyboard.sign.unwrap_or(&l.short);
+                    let width = st.keyboard.layouts.iter().map(|l| f.wide(&l.short, 13.0, 500)).fold(16.0, f32::max);
+                    let w = width.max(f.wide(sign, 13.0, 500)).ceil() + 2.0;
+                    let size = if f.down { 13.0 * ((H - 6.0) / w).min(1.0) } else { 13.0 };
+                    f.add(if f.down { 20.0 } else { w }, |ui, r| ui.p.centred_label(sign, r, size, 500, c.text));
                 });
             }
             let rings = if st.cfg.status.devices { rings(&st.net.devices) } else { vec![] };
@@ -718,25 +722,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let long = st.long_date(day) + &st.second(day).map_or(String::new(), |d| format!(" · {}", d.full));
             let (name, opens) = if st.cfg.status.calendar { ("Calendar", What::Calendar) } else { ("Home", What::Home) };
             chunk(f, tr(name), format!("{long}{}{}", comma(), st.clock(minutes(st.now))), Some(smooth_core::i18n::capital(&long)), Act::Toggle(opens), &mut |f| {
-                let (time, like) = (st.bar_clock(st.now), st.bar_clock(20 * 3600));
-                if f.down {
-                    return lines(f, if clock { &time } else { "" }, &date);
-                }
-                if !clock {
-                    return f.text(&date, 13.0, 400, c.dim);
-                }
-                if st.cfg.status.two_lines && !date.is_empty() {
-                    let w = f.wide(&date, 11.0, 400).max(f.wide(&time, 12.5, 600)).max(f.wide(&like, 12.5, 600)).ceil() + 1.0;
-                    return f.add(w, |ui, r| {
-                        ui.center(&time, rect(r.x, r.cy() - 16.0, r.w, 17.0), 12.5, 600, c.text);
-                        ui.center(&date, rect(r.x, r.cy() + 1.0, r.w, 14.0), 11.0, 400, c.dim);
-                    });
-                }
-                if !date.is_empty() {
-                    f.text(&date, 13.0, 400, c.dim);
-                    f.gap(7.0);
-                }
-                f.sized(&time, &like, 13.5, 600, c.text);
+                clock_face(f, st, clock, &date);
             });
             f.gap(6.0);
             return;
@@ -1033,9 +1019,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         f.add(SLOT, |ui, r| {
             let a = cell(r, edge, 36.0, 32.0);
             let draw = match start {
-                StartButton::Squares => Drawn::Squares,
-                StartButton::Picture => st.cfg.bar.icons.get(START).and_then(|p| st.icon(p)).map_or(Drawn::Mark, |b| Drawn::Icon(b, 1.0)),
-                _ => Drawn::Mark,
+                StartButton::Picture => st.cfg.bar.icons.get(START).and_then(|p| st.icon(p)).map_or(Drawn::Start(StartButton::Windows11), |b| Drawn::Icon(b, 1.0)),
+                StartButton::Hidden => Drawn::Start(StartButton::Windows11),
+                style => Drawn::Start(style),
             };
             ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw, badge: None, magnify: true });
             let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
@@ -1615,22 +1601,50 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
         Pill::Code => sign(f, g::KEY),
     }
 }
-/// The clock of an upright bar: a line for the hours, the minutes and whatever else belongs to the time, and one for the date.
-fn lines(f: &mut Flow, time: &str, date: &str) {
-    let c = f.c;
-    let numbers = time.split(|c: char| !c.is_ascii_digit()).filter(|n| !n.is_empty());
-    for (i, n) in numbers.enumerate() {
-        // The seconds are not as important.
-        if i < 2 {
-            f.text(n, 17.0, 600, c.text);
-        } else {
-            f.text(n, 12.0, 400, c.dim);
+/// The first cell is always the date, the second the time. Centre the pair as a unit.
+fn clock_cells(r: Rect, date: f32, time: f32, stacked: bool, reverse: bool, size: f32) -> (Rect, Rect) {
+    if date == 0.0 || time == 0.0 {
+        return (r, r);
+    }
+    if stacked {
+        let shift = (size + 3.0) / 2.0 * if reverse { -1.0 } else { 1.0 };
+        let row = r.center(r.w, r.h * 0.5);
+        (row.offset(0.0, shift), row.offset(0.0, -shift))
+    } else {
+        let place = |w, end| rect(if end { r.right() - w } else { r.x }, r.y, w, r.h);
+        (place(date, reverse), place(time, !reverse))
+    }
+}
+
+fn clock_face(f: &mut Flow, st: &State, clock: bool, date: &str) {
+    let cfg = &st.cfg.status;
+    let (size, weight, ink) = (cfg.clock_size as f32, cfg.clock_weight, f.c.text);
+    let time = if clock { st.bar_clock(st.now) } else { String::new() };
+    if f.down {
+        // An upright bar has room for one part per line. Keep the same type weight for every part.
+        let numbers = time.split(|c: char| !c.is_ascii_digit()).filter(|n| !n.is_empty());
+        let half: String = time.chars().filter(|c| c.is_alphabetic() || *c == '.').collect();
+        for part in numbers.chain([half.as_str(), date]).filter(|p| !p.is_empty()) {
+            let fit = ((f.h - 6.0) / f.wide(part, size, weight).max(1.0)).min(1.0);
+            f.add(size + 4.0, |ui, r| ui.p.centred_label(part, r, (size * fit).max(8.0), weight, ink));
         }
+        return;
     }
-    let half: String = time.chars().filter(|c| c.is_alphabetic() || *c == '.').collect();
-    for part in [half.as_str(), date].into_iter().filter(|p| !p.is_empty()) {
-        f.text(part, 11.0, 400, c.dim);
-    }
+    // Reserve two-digit hours, minutes and seconds for both halves of the day.
+    let width = |s: &str| if s.is_empty() { 0.0 } else { (f.wide(s, size, weight).ceil() + 2.0).min(240.0) };
+    let dw = width(date);
+    let tw = if clock {
+        let examples = [11 * 3600 + 59 * 60 + 59, 23 * 3600 + 59 * 60 + 59];
+        examples.into_iter().map(|t| width(&st.bar_clock(t))).fold(width(&time), f32::max)
+    } else {
+        0.0
+    };
+    let w = if cfg.two_lines || dw == 0.0 || tw == 0.0 { dw.max(tw) } else { dw + 8.0 + tw };
+    f.add(w, |ui, r| {
+        let (d, t) = clock_cells(r, dw, tw, cfg.two_lines, cfg.reverse_clock, size);
+        ui.p.centred_label(date, d, size, weight, ink);
+        ui.p.centred_label(&time, t, size, weight, ink);
+    });
 }
 
 /// What has changed, in the middle of the pill.
@@ -1705,6 +1719,24 @@ pub fn code(ui: &mut Ui) {
 mod tests {
     fn plain() -> smooth_platform::util::SystemLook {
         smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None }
+    }
+    #[test]
+    fn status_labels_share_a_visual_centre() {
+        use super::*;
+        for size in 11..=15 {
+            for reverse in [false, true] {
+                let r = rect(17.0, 0.0, 130.0, H);
+                let (d, t) = clock_cells(r, 70.0, 52.0, false, reverse, size as f32);
+                assert_eq!((d.cy(), t.cy()), (r.cy(), r.cy()));
+                assert_eq!(if reverse { d.x - t.right() } else { t.x - d.right() }, 8.0);
+                let (d, t) = clock_cells(r, 70.0, 52.0, true, reverse, size as f32);
+                assert_eq!((d.cx(), t.cx()), (r.cx(), r.cx()));
+                assert_eq!((d.cy() + t.cy()) / 2.0, r.cy());
+                assert_eq!(d.cy() < t.cy(), reverse);
+                assert!(d.y >= r.y && d.bottom() <= r.bottom() && t.y >= r.y && t.bottom() <= r.bottom());
+                assert_eq!(clock_cells(r, 0.0, 52.0, true, reverse, size as f32), (r, r));
+            }
+        }
     }
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {

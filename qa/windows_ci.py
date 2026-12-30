@@ -16,6 +16,12 @@ MARKER = Path("release/version.txt")
 STABLE = re.compile(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 TESTS = [
     "keys::tests::",
+    "capsule_shelf_fills_gaps",
+    "floating_panels_leave_their_islands_in_place",
+    "start_opens_where_it_is_told_to",
+    "status_labels_share_a_visual_centre",
+    "ink_center_keeps_non_digit_signs_aligned",
+    "start_logo_",
     "win_tab_toggles_once_even_if_win_is_released_first",
     "overview_leaves_the_desktop_strip_below_every_preview",
     "desktop_controls_fit_and_keep_both_neighbours_in_reach",

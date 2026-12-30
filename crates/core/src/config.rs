@@ -129,8 +129,8 @@ choice!(
     Percentage { Always, Low, Never }
 );
 choice!(
-    /// The date on the bar: `Thu 14`, the short one of Windows, or that one with the day of the week in front.
-    DateShows { Day, Windows, Full, Off }
+    /// Keep the regional and alternate-calendar options alongside Gregorian taskbar presets.
+    DateShows { Day, Windows, Full, Iso, MonthDay, Weekday, Custom, Off }
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(
@@ -167,12 +167,12 @@ choice!(
     AppsAs { Grid, List }
 );
 choice!(
-    /// Where Start opens: out of the pill, in the middle of the screen, or at its button.
-    StartAt { Pill, Middle, Button }
+    /// Where the keyboard opens Start. Clicking the logo always uses its own capsule.
+    StartAt { Capsule, Middle, Button }
 );
 choice!(
     /// What the Start button looks like. `Picture`: the one chosen for it under `icons`.
-    StartButton { Smooth, Squares, Picture, Hidden }
+    StartButton { Windows11, Windows10, Squares, Smooth, Picture, Hidden }
 );
 choice!(StartSize { Small, Normal, Large });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave, Qwant, Startpage, Ecosia, Kagi, Own });
@@ -519,6 +519,8 @@ pub struct Bar {
     /// How far the bar is from the edge of the screen, in units of the interface.
     pub distance: f32,
     pub backing: Backing,
+    /// Opaque edge-to-edge shelf with each island retaining its own shape.
+    pub separate_capsules: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -561,6 +563,8 @@ pub struct Bar {
     pub card: String,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
+    /// Last manual order, including unpinned programs. Entries here never start or pin an app.
+    pub app_order: Vec<String>,
     pub hidden_apps: Vec<String>,
     /// Apps whose windows are shown even if they ask to be left out.
     pub always_show: Vec<String>,
@@ -720,6 +724,7 @@ impl Bar {
     pub fn reset_layout(&mut self) {
         let new = Bar::default();
         (self.left, self.order, self.right) = (new.left, new.order, new.right);
+        self.app_order.clear();
         self.place_tray();
         for s in self.screens.values_mut() {
             s.without.clear();
@@ -782,6 +787,8 @@ impl Bar {
             s.without.retain(|i| *i != Island::Pill);
         }
         self.screens.retain(|_, s| *s != OnScreen::default());
+        let mut seen = std::collections::HashSet::new();
+        self.app_order.retain(|id| !id.is_empty() && seen.insert(id.clone()));
         let (pins, hidden, start) = (&self.pins, &self.hidden_apps, &self.start_pins);
         self.profiles.retain(|id, _| pins.iter().flatten().chain(hidden).any(|p| p == id) || start.as_ref().is_some_and(|s| s.contains(id)));
         for keys in [&mut self.tray_pins, &mut self.tray_order, &mut self.tray_hidden] {
@@ -873,6 +880,13 @@ pub struct Status {
     pub date: DateShows,
     /// The date goes below the time.
     pub two_lines: bool,
+    /// Swap the two cells. Default is date then time in a row, or time above date in a column.
+    pub reverse_clock: bool,
+    /// Both cells share a type scale in device-independent pixels.
+    pub clock_size: u8,
+    pub clock_weight: u16,
+    pub date_format: String,
+    pub time_format: String,
     /// A click on the clock opens the calendar, and not all that the pill has.
     pub calendar: bool,
     pub hidden: Vec<Symbol>,
@@ -884,6 +898,15 @@ pub struct Status {
     pub keyboard_pill: bool,
 }
 impl Status {
+    /// Only ask the shell for second-by-second updates while a second is visible.
+    pub fn ticks_seconds(&self) -> bool {
+        if self.time_format.is_empty() {
+            self.seconds
+        } else {
+            self.time_format.contains('s')
+        }
+    }
+
     /// With so much left a battery is low.
     pub const LOW: u8 = 20;
     pub fn shows(&self, s: Symbol) -> bool {
@@ -1171,7 +1194,8 @@ impl Default for Bar {
             on_alert: false,
             reserve_space: true,
             distance: 8.0,
-            backing: Backing::Off,
+            backing: Backing::Always,
+            separate_capsules: true,
             icon_size: 26.0,
             magnify: true,
             growth: 1.4,
@@ -1199,10 +1223,11 @@ impl Default for Bar {
             gpu: GpuShows::Load,
             card: String::new(),
             pins: None,
+            app_order: vec![],
             hidden_apps: vec![],
             always_show: vec![],
             icons: BTreeMap::new(),
-            start_button: StartButton::Smooth,
+            start_button: StartButton::Windows11,
             start_on_left: false,
             profiles: BTreeMap::new(),
             start_pins: None,
@@ -1232,6 +1257,11 @@ impl Default for Status {
             seconds: false,
             date: DateShows::Day,
             two_lines: false,
+            reverse_clock: false,
+            clock_size: 13,
+            clock_weight: 400,
+            date_format: String::new(),
+            time_format: String::new(),
             calendar: false,
             hidden: vec![],
             battery_percent: Percentage::Always,
@@ -1277,7 +1307,7 @@ impl Default for SearchCfg {
             files: true,
             everything: false,
             windows_start: false,
-            start_at: StartAt::Pill,
+            start_at: StartAt::Capsule,
             start_size: StartSize::Normal,
             pinned: true,
             recent: true,
@@ -1411,6 +1441,15 @@ impl Config {
             ai: section(&t, "ai"),
             tools: section(&t, "tools"),
         };
+        // A 1.0.6 file serialised the old defaults too. Only migrate those defaults once.
+        if t.get("bar").is_some_and(|b| b.get("separate_capsules").is_none()) {
+            if c.bar.backing == Backing::Off {
+                c.bar.backing = Backing::Always;
+            }
+            if c.bar.start_button == StartButton::Smooth {
+                c.bar.start_button = StartButton::Windows11;
+            }
+        }
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
         if t.get("bar").is_some_and(|b| b.get("right").is_none()) && c.bar.order.last() == Some(&Island::ShowDesktop) {
             c.bar.put(Island::ShowDesktop, Some(Zone::Right));
@@ -1452,6 +1491,15 @@ impl Config {
         }
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
+        }
+        self.status.clock_size = self.status.clock_size.clamp(11, 15);
+        if !matches!(self.status.clock_weight, 400 | 500 | 600 | 700) {
+            self.status.clock_weight = 400;
+        }
+        for pattern in [&mut self.status.date_format, &mut self.status.time_format] {
+            if !pattern.is_empty() {
+                *pattern = pattern.trim().chars().filter(|c| !c.is_control()).take(40).collect();
+            }
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
@@ -1519,6 +1567,19 @@ impl Config {
 mod tests {
     use super::*;
     #[test]
+    fn start_logo_styles_round_trip_without_losing_the_chosen_picture() {
+        let mut cfg = Config::default();
+        assert_eq!(cfg.bar.start_button, StartButton::Windows11);
+        cfg.bar.icons.insert("start:".into(), r"C:\Pictures\logo.png".into());
+        for &style in StartButton::ALL {
+            cfg.bar.start_button = style;
+            let saved = Config::parse(&cfg.text().unwrap());
+            assert_eq!(saved.bar.start_button, style);
+            assert_eq!(saved.bar.icons, cfg.bar.icons);
+        }
+    }
+
+    #[test]
     fn personal_defaults_use_the_bar_and_both_tools_without_changing_folder_associations() {
         let c = Config::default();
         assert!(c.general.replace_taskbar && c.general.find_key && c.bar.all_screens);
@@ -1526,6 +1587,19 @@ mod tests {
         assert!(c.tools.take_files() && c.tools.take_tasks() && !c.tools.take_folders());
         assert!(c.general.updates);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn personal_bar_migrates_old_defaults_once_and_preserves_explicit_new_choices() {
+        let mut c = Config::parse("[bar]\nbacking='off'\nstart_button='smooth'\n[search]\nstart_at='pill'\nrecent=false");
+        assert_eq!((c.bar.backing, c.bar.separate_capsules, c.bar.start_button), (Backing::Always, true, StartButton::Windows11));
+        assert_eq!(c.search.start_at, StartAt::Capsule);
+        assert!(!c.search.recent);
+        c.bar.backing = Backing::Off;
+        c.bar.start_button = StartButton::Smooth;
+        assert_eq!(Config::parse(&c.text().unwrap()), c);
+        let chosen = Config::parse("[bar]\nbacking='filled'\nstart_button='picture'\n[search]\nstart_at='middle'");
+        assert_eq!((chosen.bar.backing, chosen.bar.start_button, chosen.search.start_at), (Backing::Filled, StartButton::Picture, StartAt::Middle));
     }
 
     #[test]
@@ -1561,6 +1635,27 @@ mod tests {
         assert_eq!(new, Config { look: Look { tint: Look::default().tint, ..c.look.clone() }, bar: Bar { hide: Bar::default().hide, ..c.bar.clone() }, ..c.clone() });
         assert_eq!(c.reset(&["bar.pins", "bar.none", "none.at_all"]).bar.pins, None);
         assert_eq!((c.bar.zone(Island::Tray), c.reset(&["bar.order"]).bar.zone(Island::Tray)), (None, Some(Zone::Middle)));
+    }
+    #[test]
+    fn taskbar_formats_preserve_old_defaults_and_round_trip() {
+        let mut c = Config::parse("[status]\nseconds = true\ndate = 'full'\ntwo_lines = true");
+        assert!(c.status.ticks_seconds() && c.status.two_lines && c.status.date == DateShows::Full);
+        assert_eq!((c.status.clock_size, c.status.clock_weight), (13, 400));
+        c.status.date = DateShows::Custom;
+        c.status.date_format = " yyyy年M月d日\n ".into();
+        c.status.time_format = "HH:mm".into();
+        c.status.reverse_clock = true;
+        c.status.clock_size = 99;
+        c.status.clock_weight = 550;
+        c.repair();
+        assert_eq!(c.status.date_format, "yyyy年M月d日");
+        assert_eq!((c.status.clock_size, c.status.clock_weight), (15, 400));
+        assert!(!c.status.ticks_seconds());
+        c.status.seconds = false;
+        c.status.time_format = "tt h:mm:ss".into();
+        c.status.clock_weight = 500;
+        assert!(c.status.ticks_seconds());
+        assert_eq!(Config::parse(&c.text().unwrap()).status, c.status);
     }
     #[test]
     fn timers_of_ones_own_stay_sensible() {
@@ -1767,6 +1862,24 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn manual_positions_survive_config_round_trip_without_changing_pins() {
+        use Island::*;
+        let mut c = Config::parse("[bar]\nleft=['apps']\norder=['cpu','pill','memory']\nright=['status','desktops']\npins=['editor']");
+        c.bar.move_to(Pill, Zone::Right, Some(Status));
+        c.bar.move_to(Memory, Zone::Left, None);
+        c.bar.move_to(Apps, Zone::Middle, Some(Cpu));
+        c.bar.app_order = vec!["terminal".into(), "editor".into(), "terminal".into()];
+        let mut restored = Config::parse(&c.text().unwrap());
+        assert_eq!(restored.bar.left, [Memory]);
+        assert_eq!(restored.bar.order, [Cpu, Apps]);
+        assert_eq!(restored.bar.right, [Status, Pill, Desktops]);
+        assert_eq!(restored.bar.app_order, ["terminal", "editor"]);
+        assert_eq!(restored.bar.pins, c.bar.pins);
+        restored.bar.reset_layout();
+        assert!(restored.bar.app_order.is_empty());
+        assert_eq!(restored.bar.pins, c.bar.pins);
     }
     #[test]
     fn an_island_is_in_one_row_only() {

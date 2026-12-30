@@ -45,6 +45,10 @@ pub struct GlassStyle {
 }
 
 impl GlassStyle {
+    /// A solid material using the same compositor resources, with optional elevation.
+    pub fn opaque(&self, shadow: bool) -> Self {
+        Self { backdrop: Backdrop::Solid, shadow: if shadow { self.shadow.clone() } else { None }, shadow_reach: self.shadow_reach, shadow_drop: self.shadow_drop }
+    }
     /// `round`: 1 for a shadow of round corners, 0 for one of square ones. `way`: where it falls, `(0, 1)` is down.
     pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, (strength, round): (f32, f32), way: (f32, f32)) -> Result<GlassStyle> {
         let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale * round).round());

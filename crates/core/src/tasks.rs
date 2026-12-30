@@ -13,6 +13,12 @@ pub struct Task {
 /// `order` is the user's arrangement and survives between calls; new apps go to its end.
 /// `windows` are `(window, app id)`, front to back.
 pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, String)], hidden: &[String]) -> Vec<Task> {
+    arrange_ordered(order, pins, windows, hidden, &[])
+}
+
+/// Keep a slot for an app across closes, virtual desktop changes and restarts. Only live or pinned
+/// ids may reach the display. Newcomers retain their opening order after the manually sorted apps.
+pub fn arrange_ordered(order: &mut Vec<String>, pins: &[String], windows: &[(isize, String)], hidden: &[String], saved: &[String]) -> Vec<Task> {
     let mut seen = std::collections::HashSet::new();
     order.retain(|id| (pins.contains(id) || windows.iter().any(|w| w.1 == *id)) && seen.insert(id.clone()));
     for p in pins {
@@ -29,7 +35,29 @@ pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, Stri
             order.push(id.clone());
         }
     }
+    if !saved.is_empty() {
+        order.sort_by_cached_key(|id| saved.iter().position(|x| x == id).unwrap_or(usize::MAX));
+    }
     order.iter().filter(|id| !hidden.contains(id)).map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) }).collect()
+}
+
+#[test]
+fn manually_sorted_apps_can_close_and_reopen_without_becoming_pins() {
+    let mut order = Vec::new();
+    let pins = vec!["b".to_string()];
+    let saved = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+    let mut show = |opened: &str, saved: &[String]| {
+        let windows: Vec<_> = opened.chars().enumerate().map(|(i, id)| (i as isize + 1, id.to_string())).collect();
+        let tasks = arrange_ordered(&mut order, &pins, &windows, &[], saved);
+        assert!(tasks.iter().all(|t| t.pinned == (t.id == "b")));
+        tasks.into_iter().map(|t| t.id).collect::<String>()
+    };
+    assert_eq!(show("xcy", &saved), "bcyx");
+    assert_eq!(show("", &saved), "b");
+    assert_eq!(show("cxa", &saved), "abcx");
+    // While dragging, the live order is authoritative. A closed app keeps its slot across a later drag.
+    let shuffled = crate::layout::reorder(&saved, &["c".to_string(), "b".to_string()]);
+    assert_eq!(show("ac", &shuffled), "acb");
 }
 
 /// Why a window that could have a place on the taskbar has none.

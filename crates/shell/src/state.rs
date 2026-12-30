@@ -180,6 +180,8 @@ pub enum Field {
     Name,
     /// What the pill says at rest.
     Words,
+    DateFormat,
+    TimeFormat,
     /// The address of a search engine of one's own.
     Engine,
     Filter,
@@ -653,6 +655,8 @@ pub struct State {
     /// It runs without a window, but with an icon in the notification area.
     pub in_tray: bool,
     pub order: Vec<String>,
+    /// A tentative island arrangement is never serialized by an unrelated settings save.
+    pub bar_preview: Option<Box<smooth_core::config::Bar>>,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
@@ -755,6 +759,8 @@ pub struct State {
     pub field: Option<Field>,
     pub results: Vec<Hit>,
     pub start_folder: Option<u32>,
+    /// A click on the logo takes priority over the keyboard placement preference.
+    pub start_from_logo: bool,
     /// The folders that are open in the list of all apps.
     pub open_folders: std::collections::BTreeSet<String>,
     pub pin_drag: Option<smooth_core::start::Drag>,
@@ -880,6 +886,7 @@ impl State {
             jumps: vec![],
             in_tray: false,
             order: vec![],
+            bar_preview: None,
             taskbar_pins: vec![],
             shortcuts: vec![],
             icons: Default::default(),
@@ -954,6 +961,7 @@ impl State {
             field: None,
             results: vec![],
             start_folder: None,
+            start_from_logo: false,
             open_folders: Default::default(),
             pin_drag: None,
             clips: vec![],
@@ -1044,7 +1052,9 @@ impl State {
     }
     /// The time at `secs` as the bar shows it.
     pub fn bar_clock(&self, secs: i64) -> String {
-        if self.cfg.status.seconds {
+        if !self.cfg.status.time_format.is_empty() {
+            smooth_core::date::bar_time(secs, &self.cfg.status.time_format)
+        } else if self.cfg.status.seconds {
             smooth_core::date::clock_seconds(secs, self.h24())
         } else {
             self.clock(smooth_core::date::minutes(secs))
@@ -1083,6 +1093,10 @@ impl State {
             DateShows::Day => format!("{d} {}", self.day_number(day)),
             DateShows::Windows => short(),
             DateShows::Full => format!("{d} {}", short()),
+            DateShows::Iso => day.key(),
+            DateShows::MonthDay => smooth_core::date::bar_date(day, "MM/dd"),
+            DateShows::Weekday => d.into(),
+            DateShows::Custom => smooth_core::date::bar_date(day, &self.cfg.status.date_format),
             DateShows::Off => String::new(),
         }
     }
@@ -1179,6 +1193,13 @@ impl State {
     pub fn start_pins(&self) -> StartPins {
         self.cfg.bar.start_pins.clone().unwrap_or_else(|| StartPins::from_bar(self.pins()))
     }
+    pub fn start_at(&self) -> smooth_core::config::StartAt {
+        if self.start_from_logo {
+            smooth_core::config::StartAt::Capsule
+        } else {
+            self.cfg.search.start_at
+        }
+    }
     pub fn start_folder(&self) -> Option<&Folder> {
         self.cfg.bar.start_pins.as_ref()?.folder(self.start_folder?)
     }
@@ -1209,10 +1230,13 @@ impl State {
     pub fn hide_on(&self, monitor: isize) -> Hide {
         self.cfg.bar.hide_on(self.key(monitor))
     }
+    pub fn bar_layout(&self) -> &smooth_core::config::Bar {
+        self.bar_preview.as_deref().unwrap_or(&self.cfg.bar)
+    }
     /// The islands of a screen, from left to right.
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
         let key = self.key(monitor);
-        self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key))
+        self.bar_layout().islands().filter(move |i| self.cfg.bar.is_on(*i, key))
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {

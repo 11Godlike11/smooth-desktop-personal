@@ -541,6 +541,13 @@ impl<'a> Painter<'a> {
     }
     /// One line, vertically centred in `a`, ending with an ellipsis when it does not fit.
     pub fn text(&self, s: &str, a: Rect, t: TextStyle) {
+        self.draw_text(s, a, t, false);
+    }
+    /// A short label between symbols. Match the centre of its ink, not the line box of a fallback font.
+    pub fn centred_label(&self, s: &str, a: Rect, size: f32, weight: u16, color: Color) {
+        self.draw_text(s, a, TextStyle { size, weight, color, wrap: false, align: Align::Center }, true);
+    }
+    fn draw_text(&self, s: &str, a: Rect, t: TextStyle, optical: bool) {
         if let Some(cut) = self.gfx.shared.cut.borrow_mut().as_mut() {
             let (w, h) = self.gfx.shared.measured(s, t.size, t.weight, t.wrap.then_some(a.w), self.zero());
             if a.w > 0.0 && if t.wrap { h > a.h + 0.5 } else { w > a.w + 0.05 } {
@@ -561,14 +568,16 @@ impl<'a> Painter<'a> {
                 Align::Right if self.mirrored != rtl => Align::Left,
                 a => a,
             };
-            let a = self.at(a);
+            // Give fallback fonts enough ascender/descender space even in a two-line clock.
+            let a = self.at(if optical { a.inset(0.0, -t.size * 0.5) } else { a });
             let Ok(f) = sh.format(t.size, t.weight, align, t.wrap, false, rtl) else { return };
             let utf: Vec<u16> = shown.encode_utf16().collect();
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
             // The marks above and below Arabic letters may stick out of a line; its sides are kept by the ellipsis.
             let clip = if rtl && !t.wrap { D2D1_DRAW_TEXT_OPTIONS_NONE } else { D2D1_DRAW_TEXT_OPTIONS_CLIP };
-            self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | clip);
+            let (x, y) = if optical { l.GetOverhangMetrics().map_or((0.0, 0.0), |o| ink_offset(s, o, t.size)) } else { (0.0, 0.0) };
+            self.dc.DrawTextLayout(v2(a.x + x, a.y + y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | clip);
         }
     }
     /// What somebody has typed or copied: whole, with the digits it has, and from the side where the layout begins. It is laid
@@ -700,6 +709,25 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.DrawBitmap(&img, Some(&r(rect(0.0, 0.0, w as f32 / self.scale, h as f32 / self.scale))), 1.0, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None, None) }
         }
     }
+}
+
+/// Overhang is signed, measured outward from each side in device-independent units.
+fn ink_offset(text: &str, o: DWRITE_OVERHANG_METRICS, size: f32) -> (f32, f32) {
+    let shift = |d: f32| (d * 0.5).clamp(-size * 0.25, size * 0.25);
+    // Keep tabular figures on their advances. Compensating for the bearings of a changing
+    // final digit would nudge the entire clock horizontally every second.
+    let dx = if text.contains(|c: char| c.is_ascii_digit()) { 0.0 } else { shift(o.left - o.right) };
+    (dx, shift(o.top - o.bottom))
+}
+
+#[test]
+fn ink_center_keeps_non_digit_signs_aligned() {
+    // A fallback glyph with 3 DIPs on the left and 5 on the right. Its baseline also sits high.
+    let metrics = DWRITE_OVERHANG_METRICS { left: -3.0, right: -5.0, top: -6.0, bottom: -9.0 };
+    assert_eq!(ink_offset("中", metrics, 13.0), (1.0, 1.5));
+    assert_eq!(ink_offset("英", metrics, 13.0), (1.0, 1.5));
+    assert_eq!(ink_offset("12:01", metrics, 13.0), (0.0, 1.5));
+    assert_eq!(ink_offset("中文(简体)", DWRITE_OVERHANG_METRICS::default(), 13.0), (0.0, 0.0));
 }
 
 impl Drop for Painter<'_> {

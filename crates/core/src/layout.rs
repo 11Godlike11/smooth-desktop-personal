@@ -133,6 +133,32 @@ pub fn drop_at<K: Copy>(parts: [&[Item<K>]; 3], held: Item<K>, x: f32, now: (usi
     places.min_by(|a, b| least(a).total_cmp(&least(b))).unwrap_or(now)
 }
 
+/// Locate a drop by the pointer in the original arrangement. Using the held item's centre
+/// makes long app groups almost impossible to take to an edge when grabbed by the far end.
+/// Each visible neighbour switches sides at its centre. Empty zones stay reachable at the
+/// screen edges and in the middle. A preview never changes these thresholds.
+pub fn pointed_slot<K: Copy>(parts: [&[Item<K>]; 3], pointer: f32, now: (usize, usize), width: f32, gap: f32, margin: f32) -> (usize, usize) {
+    let original = rows(parts, width, gap, margin);
+    let mut first = 0;
+    let mut distance = f32::INFINITY;
+    let mut target = now;
+    for (z, part) in parts.into_iter().enumerate() {
+        let row = &original[first..first + part.len()];
+        first += part.len();
+        let d = match (row.first(), row.last()) {
+            (Some(left), Some(right)) => (left.x - pointer).max(pointer - right.x - right.w).max(0.0),
+            _ => (pointer - width * z as f32 / 2.0).abs(),
+        };
+        // Keep a visible item under the pointer reachable even if it spans an empty centre.
+        if d < distance || (d == distance && (!row.is_empty() && parts[target.0].is_empty() || z == now.0 && !row.is_empty())) {
+            let before = row.iter().enumerate().filter(|(n, item)| (z, *n) != now && pointer > item.x + item.w / 2.0).count();
+            target = (z, before);
+            distance = d;
+        }
+    }
+    target
+}
+
 /// One island of a bar takes a different width, and those it would touch make room. `hold` says which
 /// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
@@ -387,6 +413,23 @@ mod tests {
         // Where two places are the same nobody moves for nothing.
         let full = |now| drop_at([&[it('d', 400.0)], &[it('p', 392.0)], &[]], it('c', 176.0), 504.0, now, 1000.0, 8.0, 8.0);
         assert_eq!((full((0, 1)), full((1, 0))), ((0, 1), (1, 0)));
+    }
+    #[test]
+    fn manual_drop_uses_the_pointer_and_original_neighbours_even_for_wide_groups() {
+        let middle = [it('a', 720.0), it('p', 90.0), it('c', 60.0)];
+        let target = |x| pointed_slot([&[], &middle, &[]], x, (1, 0), 1366.0, 8.0, 8.0);
+        // The app group takes most of the bar. A grab anywhere in it keeps its place until
+        // crossing a neighbour. The user can still move it to either empty side in one drag.
+        let mut path: Vec<_> = (0..=1366).map(|x| target(x as f32)).collect();
+        path.dedup();
+        assert_eq!(path, [(0, 0), (1, 0), (1, 1), (1, 2), (2, 0)]);
+        assert_eq!(target(950.0), (1, 0));
+        assert_eq!(target(1020.0), (1, 1));
+        assert_eq!(target(1130.0), (1, 2));
+        let left = [it('a', 64.0), it('b', 96.0)];
+        let right = [it('c', 52.0), it('d', 80.0)];
+        let cross = |x| pointed_slot([&left, &[], &right], x, (2, 1), 1200.0, 8.0, 8.0);
+        assert_eq!([cross(6.0), cross(96.0), cross(170.0), cross(600.0), cross(1053.0), cross(1200.0)], [(0, 0), (0, 1), (0, 2), (1, 0), (2, 0), (2, 1)]);
     }
     #[test]
     fn neighbours_step_back_from_the_one_that_grows() {

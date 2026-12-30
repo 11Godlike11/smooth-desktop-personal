@@ -144,6 +144,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-personal" => {
+            st.cfg.bar.order = vec![Island::Apps, Island::Desktops, Island::Pill, Island::Status];
+            st.cfg.bar.right.clear();
+            st.keyboard.layouts[0] = smooth_core::keyboard::Layout { id: 0x0804, language: "zh".into(), region: "CN".into(), name: "中文(简体)".into(), short: "ZH".into() };
+            st.keyboard.id = 0x0804;
+            st.keyboard.sign = Some("中");
+            return Some(vec![]);
+        }
         "bar-squares" => {
             st.cfg.bar.start_button = StartButton::Squares;
             return Some(vec![]);
@@ -859,26 +867,35 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
 }
 /// Where that would be opened from: its island, or one of the apps.
 fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
-    let owner = overlay::panel_owner(w).filter(|_| *w != What::Start).unwrap_or(Island::Apps);
+    let owner = overlay::panel_owner(w).unwrap_or(Island::Apps);
     let r = layout::islands(st, sh, &mut ctx, None).into_iter().find(|i| i.0 == owner).map_or(Rect::default(), |i| i.1);
     if owner != Island::Apps {
         return r;
     }
     let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
     let s = edge.seat(screen, r);
-    let n = if *w == What::Start { 0.0 } else { 2.0 };
-    edge.place(screen, Seat { at: s.at + 5.0 + n * views::bar::SLOT, len: views::bar::SLOT, ..s })
+    let first = st.cfg.bar.start_on_left != layout::mirrored(st);
+    let at = match w {
+        What::Start if !first => s.end() - 5.0 - views::bar::SLOT,
+        What::Start => s.at + 5.0,
+        _ => s.at + 5.0 + 2.0 * views::bar::SLOT,
+    };
+    edge.place(screen, Seat { at, len: views::bar::SLOT, ..s })
 }
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: (f32, f32), scale: f32, scroll: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: screen.0, h: screen.1 };
     let edge = st.cfg.bar.edge;
-    let (mut all, mut beside) = (vec![], None);
+    let (mut all, mut beside, mut grown) = (vec![], None, None);
     let (w, h) = match list.first() {
         None => {
             let panel = open.map(|w| Panel { what: w.clone(), monitor: ctx.monitor, from: source(st, sh, ctx, w) });
-            all = overlay::arrange(st, sh, &mut ctx, panel.as_ref(), None);
-            beside = panel.map(|p| (overlay::place_of(st, sh, ctx, &p, None), p.what));
+            grown = panel.as_ref().and_then(|p| {
+                let owner = overlay::grows_from(st, &p.what)?;
+                st.islands_on(ctx.monitor).any(|i| i == owner).then(|| (owner, views::size(st, sh, ctx, &p.what)))
+            });
+            all = overlay::arrange(st, sh, &mut ctx, panel.as_ref(), grown);
+            beside = panel.filter(|_| grown.is_none()).map(|p| (overlay::place_of(st, sh, ctx, &p, None), p.what));
             let far = all.iter().map(|a| a.1).chain(beside.iter().map(|b| b.0)).map(|r| edge.seat(screen, r).far()).fold(90.0, f32::max);
             edge.turn((edge.turn(screen).0, far + 40.0))
         }
@@ -898,7 +915,8 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                 let whole = st.cfg.bar.backing == Backing::Always;
                 if whole {
                     let r = edge.place((w, h), Seat { at: -4.0, len: edge.turn((w, h)).0 + 8.0, off: -4.0, deep: layout::strip(st) + 4.0 });
-                    p.fill_gradient(r, 0.0, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
+                    let pal = if st.cfg.bar.separate_capsules { overlay::shelf_palette(st.pal, false) } else { st.pal };
+                    p.fill_gradient(r, 0.0, &[(0.0, pal.tint.0), (1.0, pal.tint.1)], false);
                     p.stroke(r, 0.0, 1.0, st.pal.rim.0);
                 }
                 // The picture only shows the part of the screen at that edge.
@@ -909,9 +927,16 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                 };
                 let sunk = edge.inward(if whole { -layout::sink(st) } else { 0.0 });
                 for (i, r) in &all {
-                    let (r, what) = (r.offset(cut.0 + sunk.0, cut.1 + sunk.1), What::Island(*i));
+                    let expanded = open.filter(|_| grown.is_some_and(|(owner, _)| owner == *i));
+                    let (dx, dy) = if expanded.is_some() { (0.0, 0.0) } else { sunk };
+                    let (r, what) = (r.offset(cut.0 + dx, cut.1 + dy), expanded.cloned().unwrap_or(What::Island(*i)));
+                    let radius = views::radius(st, &what, (r.w, r.h));
                     if !whole || edge.turn((r.w, r.h)).1 > views::bar::PILL_H {
-                        glass(p, st, r, views::radius(st, &what, (r.w, r.h)));
+                        glass(p, st, r, radius);
+                    } else if st.cfg.bar.separate_capsules {
+                        let pal = overlay::shelf_palette(st.pal, true);
+                        p.fill_gradient(r, radius, &[(0.0, pal.tint.0), (1.0, pal.tint.1)], false);
+                        p.stroke(r, radius, 1.0, pal.rim.0);
                     }
                     view(p, st, ctx, &what, r, 0.0);
                 }

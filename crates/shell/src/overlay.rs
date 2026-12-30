@@ -10,7 +10,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
-use smooth_core::color::Color;
+use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Backing, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
 use smooth_core::layout::Seat;
 use smooth_core::{rect, Rect};
@@ -65,19 +65,57 @@ fn narrow(s: Shape, part: f32) -> Shape {
     Shape { rect: rect(s.rect.cx() - w / 2.0, s.rect.y, w, s.rect.h), ..s }
 }
 
+/// Fill the entire work-area reservation, including gaps and the last device pixel, on each screen.
+fn backing_visible(mode: Backing, filled: bool, full_screen: bool, side: Side) -> bool {
+    !full_screen && side == Side::Here && (mode == Backing::Always || mode == Backing::Filled && filled)
+}
+
+/// Keep a small tonal step between the shelf and its individual controls. Never tint high contrast themes.
+pub fn shelf_palette(mut p: Palette, capsule: bool) -> Palette {
+    if p.edge.is_none() {
+        let lift = if capsule {
+            if p.dark {
+                0.105
+            } else {
+                0.0
+            }
+        } else if p.dark {
+            0.016
+        } else {
+            0.065
+        };
+        let surface = if capsule && !p.dark { Color::WHITE } else { p.solid.mix(p.text, lift) };
+        p.solid = surface.alpha(1.0);
+        p.tint = (surface.mix(p.accent, 0.025).alpha(1.0), surface.alpha(1.0));
+    }
+    p
+}
+
+fn style_band(b: &Glass, style: &GlassStyle, st: &State) -> Result<()> {
+    if st.cfg.bar.separate_capsules {
+        b.style(&style.opaque(false), &shelf_palette(st.pal, false))
+    } else {
+        b.style(style, &st.pal)
+    }
+}
+
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
     panel_owner(w).filter(|_| !floats(st, w))
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
-    panel_owner(w).is_some() && (st.cfg.bar.floats() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
+    if *w == What::Start {
+        return st.cfg.bar.edge.upright() || st.start_at() != StartAt::Capsule;
+    }
+    panel_owner(w).is_some() && st.cfg.bar.floats()
 }
 
 /// The island that normally expands, even when the panel is set to float.
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
-        What::Home | What::Player | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
+        What::Start => Some(Island::Apps),
+        What::Home | What::Player | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => layout::widget_owner(w),
     }
@@ -123,7 +161,7 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
 
 /// Start can open in the middle of the screen too.
 fn centred(st: &State, w: &What) -> bool {
-    *w == What::Start && st.cfg.search.start_at == StartAt::Middle
+    *w == What::Start && st.start_at() == StartAt::Middle
 }
 pub fn in_the_middle(w: &What) -> bool {
     matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher | What::Find)
@@ -243,6 +281,8 @@ pub struct Overlay {
     pub filled: bool,
     /// The thin line where a hidden bar is, and its colour.
     line: Option<(Frame, Color)>,
+    /// Outline of the spot that the dragged island will occupy on release.
+    drop_marker: Option<Frame>,
     /// The islands, and what opens above them.
     bars: ContainerVisual,
     panels: ContainerVisual,
@@ -336,6 +376,7 @@ impl Overlay {
             feeler,
             band: None,
             line: None,
+            drop_marker: None,
             filled: false,
             bars,
             panels,
@@ -452,9 +493,12 @@ impl Overlay {
             done = done.and(s.redo(&cx, &self.style));
         }
         if let Some(b) = &self.band {
-            b.style(&self.style, &st.pal)?;
+            style_band(b, &self.style, st)?;
         }
         self.target = None;
+        if let Some(frame) = self.drop_marker.take() {
+            self.bars.Children()?.Remove(&frame.visual)?;
+        }
         if let Some((l, _)) = self.line.take() {
             self.bars.Children()?.Remove(&l.visual)?;
         }
@@ -496,12 +540,7 @@ impl Overlay {
 
     /// The bar is one piece now. What is full screen has nothing of the kind next to it.
     fn whole(&self, st: &State) -> bool {
-        let wanted = match st.cfg.bar.backing {
-            Backing::Off => false,
-            Backing::Filled => self.filled,
-            Backing::Always => !self.kept_off,
-        };
-        wanted && self.side == Side::Here
+        backing_visible(st.cfg.bar.backing, self.filled, self.kept_off, self.side)
     }
     /// All that is kept free for the bar, in pixels: exactly as deep as `reserve` has it, or a line of the desktop would show.
     /// `over`: so much larger on all sides but the one towards the windows.
@@ -527,12 +566,12 @@ impl Overlay {
         }
         self.feeler.SetIsVisible(live)
     }
-    /// One strip of glass with everything on it, or a piece for each island.
+    /// Keep the base underneath the capsules while retaining the original unified-glass option.
     fn unite(&mut self, st: &State, motion: Motion, held: Option<Island>) -> Result<()> {
         let (whole, time) = (self.whole(st), motion.popover());
         if whole && self.band.is_none() {
             let b = Glass::new(&self.gfx, (self.m.w as f32, self.m.h as f32))?;
-            b.style(&self.style, &st.pal)?;
+            style_band(&b, &self.style, st)?;
             b.flat()?;
             self.bars.Children()?.InsertAtBottom(&b.root)?;
             self.band = Some(b);
@@ -541,6 +580,7 @@ impl Overlay {
             // Past the edges of the screen, so that its rim only shows towards the windows.
             b.move_to(Shape { rect: self.band_place(st, 4.0), radius: 0.0 }, None)?;
             match (whole, b.visible()) {
+                (true, false) if st.cfg.bar.separate_capsules => b.show()?,
                 (true, false) => b.fade_in(time)?,
                 (false, true) => b.fade_out(time)?,
                 _ => {}
@@ -548,10 +588,19 @@ impl Overlay {
         }
         // Islands that are leaving stay as they are.
         if self.side != Side::Gone {
-            for (i, s) in &self.bar {
+            for (i, s) in &mut self.bar {
                 // A panel, a message that reaches out of the strip and what hangs on the pointer have glass of their own.
                 let flat = matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::PILL_H && held != Some(*i);
-                s.glass.bare(whole && flat, time)?;
+                let on_shelf = whole && flat && st.cfg.bar.separate_capsules;
+                if s.on_shelf != on_shelf {
+                    if on_shelf {
+                        s.glass.style(&self.style.opaque(false), &shelf_palette(st.pal, true))?;
+                    } else {
+                        s.glass.style(&self.style, &st.pal)?;
+                    }
+                    s.on_shelf = on_shelf;
+                }
+                s.glass.bare(whole && flat && !on_shelf, time)?;
             }
         }
         Ok(())
@@ -612,17 +661,31 @@ impl Overlay {
             }
         }
         let held = shown.held.filter(|h| h.0 == self.m.id).map(|h| (h.1, h.2));
-        if let Some((i, at)) = held {
-            if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
-                let (len, all) = (edge.turn((p.1.w, p.1.h)).0, edge.turn((self.ctx.w, self.ctx.h)).0);
-                p.1 = edge.slide(p.1, (at - len / 2.0).clamp(0.0, (all - len).max(0.0)));
-            }
-        }
         self.depth = layout::strip(st);
         if self.whole(st) {
             let (x, y) = edge.inward(-layout::sink(st));
             for (_, r) in places.iter_mut().filter(|p| edge.upright() || p.1.h <= views::bar::PILL_H) {
                 *r = r.offset(x, y);
+            }
+        }
+        // Reserve the exact landing spot in the layout. The floating capsule follows the
+        // original grip, while the accent outline stays put until a neighbour changes sides.
+        if let Some(((i, at), (_, r))) = held.and_then(|h| Some((h, places.iter_mut().find(|p| p.0 == h.0)?))) {
+            if self.drop_marker.is_none() {
+                let size = (self.m.w as f32, self.m.h as f32);
+                let frame = Frame::new(&self.gfx, size, (2.0 * self.scale).max(1.0), st.pal.accent.alpha(0.82))?;
+                self.bars.Children()?.InsertAtTop(&frame.visual)?;
+                self.drop_marker = Some(frame);
+            }
+            if let Some(marker) = &self.drop_marker {
+                let round = views::radius(st, &What::Island(i), (r.w, r.h));
+                marker.go(px(*r, self.scale), round * self.scale, motion.follow(), motion.popover())?;
+            }
+            let (len, all) = (edge.turn((r.w, r.h)).0, edge.turn((self.ctx.w, self.ctx.h)).0);
+            *r = edge.slide(*r, (at - len / 2.0).clamp(0.0, (all - len).max(0.0)));
+        } else if let Some(marker) = &self.drop_marker {
+            if marker.at().is_some() {
+                marker.hide(motion.popover())?;
             }
         }
         // The point of a place that is closest to the edge.
@@ -631,7 +694,7 @@ impl Overlay {
         // Beside an upright bar a panel comes out of its island and goes back into it.
         let (side, scale) = (self.side, self.scale);
         let source = |w: &What, bar: &[(Island, Surface)]| {
-            let i = panel_owner(w).filter(|i| edge.upright() && *w != What::Start && side.shows(*i))?;
+            let i = panel_owner(w).filter(|i| edge.upright() && !centred(st, w) && side.shows(*i))?;
             let r = bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)?;
             Some(Shape { rect: px(r, scale), radius: views::radius(st, &What::Island(i), (r.w, r.h)) * scale })
         };
@@ -667,6 +730,10 @@ impl Overlay {
                     };
                     let mut update = || -> Result<()> {
                         // It is raised in any case: when painting is tried again, it counts as open already.
+                        if *i == Island::Apps && !edge.upright() {
+                            let left = st.cfg.bar.start_on_left != layout::mirrored(st);
+                            s.glass.set_anchor(if left { 0.0 } else { 1.0 }, grow.1)?;
+                        }
                         let painted = s.update(&cx, &what, *r, dirty, spring);
                         if opens || held {
                             s.glass.lift((0.0, 0.0), motion.feedback())?;
@@ -1654,7 +1721,7 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
-            for what in [What::Start, What::Home, What::Player, What::Clips, What::Code, What::Shot, What::Update] {
+            for what in [What::Home, What::Player, What::Clips, What::Code, What::Shot, What::Update] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
             for what in [What::Quick(Quick::Main), What::Weather] {
@@ -1684,7 +1751,7 @@ mod tests {
             let place = |all: &[(Island, Rect)], i: Island| all.iter().find(|p| p.0 == i).map(|p| p.1).unwrap();
             let free = arrange(&st, &sh, &mut ctx, None, None);
             assert!(st.pill_lies(0) && place(&free, Island::Pill).w > views::bar::PILL_H, "it has room");
-            for (what, i) in [(What::Home, Island::Pill), (What::Start, Island::Pill), (What::Quick(Quick::Main), Island::Status), (What::Weather, Island::Status)] {
+            for (what, i) in [(What::Home, Island::Pill), (What::Start, Island::Apps), (What::Quick(Quick::Main), Island::Status), (What::Weather, Island::Status)] {
                 let open = Panel { what, monitor: 0, from: place(&free, i) };
                 let now = arrange(&st, &sh, &mut ctx, Some(&open), None);
                 let (a, b) = (place_of(&st, &sh, ctx, &Panel { from: layout::anchored(&open.what, open.from, &now), ..open.clone() }, None), place(&now, Island::Pill));
@@ -1697,14 +1764,37 @@ mod tests {
         }
     }
     #[test]
+    fn capsule_shelf_fills_gaps_but_leaves_fullscreen_and_autohide_alone() {
+        for mode in [Backing::Off, Backing::Filled, Backing::Always] {
+            assert!(!backing_visible(mode, true, true, Side::Here));
+            assert!(!backing_visible(mode, true, false, Side::Gone));
+            assert!(!backing_visible(mode, true, false, Side::Pill));
+            assert_eq!(backing_visible(mode, true, false, Side::Here), mode != Backing::Off);
+            assert_eq!(backing_visible(mode, false, false, Side::Here), mode == Backing::Always);
+        }
+        for dark in [true, false] {
+            let look = smooth_platform::util::SystemLook { dark, transparency: true, animations: true, h24: true, language: "en", accent: None };
+            let st = State::new(Default::default(), look);
+            let (base, button) = (shelf_palette(st.pal, false), shelf_palette(st.pal, true));
+            assert_ne!(base.solid, button.solid);
+            for c in [base.solid, base.tint.0, base.tint.1, button.solid, button.tint.0, button.tint.1] {
+                assert_eq!(c, c.alpha(1.0));
+            }
+        }
+    }
+    #[test]
     fn start_opens_where_it_is_told_to() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         for (floating, edge) in [(false, Edge::Bottom), (true, Edge::Bottom), (true, Edge::Left)] {
             (st.cfg.bar.floating_panels, st.cfg.bar.edge) = (floating && !edge.upright(), edge);
-            for at in [StartAt::Pill, StartAt::Middle, StartAt::Button] {
+            for at in [StartAt::Capsule, StartAt::Middle, StartAt::Button] {
                 st.cfg.search.start_at = at;
-                assert_eq!(floats(&st, &What::Start), floating || at != StartAt::Pill);
+                assert_eq!(floats(&st, &What::Start), edge.upright() || at != StartAt::Capsule);
+                st.start_from_logo = true;
+                assert_eq!(grows_from(&st, &What::Start), (!edge.upright()).then_some(Island::Apps));
+                assert!(!centred(&st, &What::Start));
+                st.start_from_logo = false;
                 assert_eq!(floats(&st, &What::Home), floating, "the others do not care");
             }
         }

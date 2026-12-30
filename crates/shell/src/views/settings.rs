@@ -288,6 +288,8 @@ pub fn calendar_name(of: Calendar) -> &'static str {
 pub fn date_name(st: &State, d: DateShows) -> String {
     if d == DateShows::Off {
         tr("Off").into()
+    } else if d == DateShows::Custom {
+        tr("Custom date").into()
     } else {
         st.bar_date(d)
     }
@@ -378,6 +380,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.reserve_space",
             "bar.distance",
             "bar.backing",
+            "bar.separate_capsules",
             "bar.locked",
             "bar.scrolling",
         ],
@@ -397,6 +400,11 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.seconds",
             "status.date",
             "status.two_lines",
+            "status.reverse_clock",
+            "status.clock_size",
+            "status.clock_weight",
+            "status.time_format",
+            "status.date_format",
             "status.calendar",
             "status.hidden",
             "status.battery_percent",
@@ -414,6 +422,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.new_songs",
         ],
         Page::Apps => &[
+            "bar.app_order",
             "bar.icon_size",
             "bar.magnify",
             "bar.growth",
@@ -720,9 +729,12 @@ fn bar(l: &mut List) {
     l.pick(tr("Islands"), "", &[(tr("Middle"), Layout::Middle), (tr("As in Windows"), Layout::Windows)].map(|(name, to)| (name, now == Some(to), layout(to))));
     l.pick(
         tr("Background behind the bar"),
-        tr("One strip of glass from side to side"),
+        tr("Cover the desktop between capsules"),
         picks!(cfg.bar.backing, bar.backing; tr("Off") => Backing::Off, tr("When maximised") => Backing::Filled, tr("Always") => Backing::Always),
     );
+    if cfg.bar.backing != Backing::Off {
+        l.toggle(tr("Keep individual capsules"), tr("Opaque background under the capsules"), cfg.bar.separate_capsules, |c| c.bar.separate_capsules ^= true);
+    }
     l.toggle(tr("Lock the layout"), tr("Islands and apps stay where they are"), cfg.bar.locked, |c| c.bar.locked ^= true);
     l.button(tr("Reset the layout"), tr("The islands you see at the start come back to their places"), tr("Reset"), Act::Set(Rc::new(|c| c.bar.reset_layout())));
     if !cfg.bar.edge.upright() {
@@ -855,12 +867,23 @@ fn islands(l: &mut List) {
     let clock = cfg.status.shows(Symbol::Clock);
     symbol(l, tr("Clock"), Symbol::Clock);
     if clock {
-        l.toggle(tr("Show seconds"), "", cfg.status.seconds, |c| c.status.seconds ^= true);
+        l.field(tr("Time format"), "HH:mm · HH:mm:ss · tt h:mm", Field::TimeFormat, tr("Automatic"));
+        if cfg.status.time_format.is_empty() {
+            l.toggle(tr("Show seconds"), "", cfg.status.seconds, |c| c.status.seconds ^= true);
+        }
     }
     let widest = DateShows::ALL.iter().map(|d| l.ui.p.measure(&date_name(st, *d), 13.0, 600)).fold(0.0, f32::max);
     l.select(tr("Date"), "", &date_name(st, cfg.status.date), widest, Menu::Date);
-    if clock && cfg.status.date != DateShows::Off {
-        l.toggle(tr("Date below the time"), "", cfg.status.two_lines, |c| c.status.two_lines ^= true);
+    if cfg.status.date == DateShows::Custom {
+        l.field(tr("Date format"), "yyyy/M/d · MM-dd · ddd · dddd", Field::DateFormat, "yyyy-MM-dd ddd");
+    }
+    if clock && cfg.status.date != DateShows::Off && !cfg.bar.edge.upright() {
+        l.toggle(tr("Two lines"), "", cfg.status.two_lines, |c| c.status.two_lines ^= true);
+        l.toggle(tr("Reverse date and time"), "", cfg.status.reverse_clock, |c| c.status.reverse_clock ^= true);
+    }
+    if clock || cfg.status.date != DateShows::Off {
+        l.pick(tr("Date and time size"), "", picks!(cfg.status.clock_size, status.clock_size; "11" => 11, "12" => 12, "13" => 13, "14" => 14, "15" => 15));
+        l.pick(tr("Date and time weight"), "", picks!(cfg.status.clock_weight, status.clock_weight; tr("Regular") => 400, tr("Medium") => 500, tr("Semibold") => 600, tr("Bold") => 700));
     }
     l.pick(tr("A click on the clock opens"), "", picks!(cfg.status.calendar, status.calendar; tr("Home") => false, tr("Calendar") => true));
     if cfg.weather.town.is_some() {
@@ -1058,6 +1081,55 @@ fn tile(l: &mut List, t: Tile, places: Option<(bool, bool)>) {
     }
 }
 
+/// Draw the exact artwork from the taskbar, including the last picture after switching to another style.
+fn start_buttons(l: &mut List) {
+    use StartButton::*;
+    let st = l.ui.st;
+    let name = |style| match style {
+        Windows11 => "Windows 11",
+        Windows10 => "Windows 10",
+        Squares => tr("Squares"),
+        Smooth => "Smooth",
+        Picture => tr("Picture…"),
+        Hidden => tr("No button"),
+    };
+    let can_hide = st.cfg.general.win_key;
+    let now = match st.cfg.bar.start_button {
+        Hidden if !can_hide => Windows11,
+        other => other,
+    };
+    let items = StartButton::ALL.iter().copied().filter(|style| can_hide || *style != Hidden).collect::<Vec<_>>();
+    let width = (items.len() as f32 * 46.0 + 4.0).min((l.a.w - 2.0 * ROW_PAD) * 0.68);
+    let sub = if now == Hidden { tr("The Windows key still opens Start") } else { name(now) };
+    let title = tr("Start button");
+    let Some(q) = l.row(title, sub, width) else { return };
+    let track = rect(q.right() - width, q.cy() - 21.0, width, 42.0);
+    let c = l.ui.c;
+    l.ui.plate(track, 13.0, c.well);
+    let picture = st.cfg.bar.icons.get(super::bar::START).and_then(|path| st.icon(path));
+    for (cell, style) in track.inset(3.0, 3.0).columns(items.len(), 3.0).into_iter().zip(items) {
+        let on = style == now;
+        if on {
+            l.ui.plate(cell, 10.0, c.raised);
+            l.ui.p.stroke(cell.inset(0.75, 0.75), 9.25, 1.5, c.accent);
+        }
+        let size = 24.0_f32.min(cell.w - 6.0);
+        let icon = cell.center(size, size);
+        match (style, &picture) {
+            (Picture, Some(image)) => l.ui.p.image_fit(image, icon, 1.0),
+            (Picture, None) => l.ui.p.icon(g::PICTURE, cell, 17.0, c.dim),
+            (Hidden, _) => l.ui.p.icon(g::HIDE, cell, 17.0, c.dim),
+            _ => draw_sprite(l.ui.p, &c, &Drawn::Start(style), icon),
+        }
+        // First click restores a saved picture. Clicking the active picture opens the file picker again.
+        let act = if style == Picture && (on || picture.is_none()) { Act::ChooseIcon(super::bar::START.into()) } else { Act::Set(Rc::new(move |c: &mut Config| c.bar.start_button = style)) };
+        let s = l.ui.spot(cell, name(style), 10.0, act);
+        s.role = Role::Radio(on);
+        s.detail = title.into();
+        s.tip = Some(name(style).into());
+    }
+}
+
 fn search(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -1074,29 +1146,18 @@ fn search(l: &mut List) {
         l.toggle("Everything", tr("While that program is running, it finds the files, on all disks"), cfg.search.everything, |c| c.search.everything ^= true);
     }
     l.section(tr("Start"));
-    let look = |to: StartButton| Act::Set(Rc::new(move |c: &mut Config| c.bar.start_button = to));
+    start_buttons(l);
     let now = cfg.bar.start_button;
-    let mut buttons = vec![
-        ("Smooth".to_string(), now == StartButton::Smooth, look(StartButton::Smooth)),
-        (tr("Squares").into(), now == StartButton::Squares, look(StartButton::Squares)),
-        // Choosing it again is the way to another one.
-        (tr("Picture…").into(), now == StartButton::Picture, Act::ChooseIcon(super::bar::START.into())),
-    ];
-    if cfg.general.win_key {
-        buttons.push((tr("No button").into(), now == StartButton::Hidden, look(StartButton::Hidden)));
-    }
-    l.choose(tr("Start button"), if now == StartButton::Hidden && cfg.general.win_key { tr("The Windows key still opens Start") } else { "" }, &buttons);
     if now != StartButton::Hidden || !cfg.general.win_key {
         let (first, last) = if cfg.bar.edge.upright() { (tr("Top"), tr("Bottom")) } else { (tr("Left"), tr("Right")) };
         l.pick(tr("Position"), tr("Start button"), picks!(cfg.bar.start_on_left, bar.start_on_left; first => true, last => false));
     }
     l.toggle(tr("Use the Start menu of Windows"), if cfg.general.search_key { tr("Win+S still opens this one") } else { "" }, cfg.search.windows_start, |c| c.search.windows_start ^= true);
-    // Floating panels are at their buttons, and so is Start then.
-    let places = [(tr("At the pill"), StartAt::Pill), (tr("In the middle"), StartAt::Middle), (tr("At its button"), StartAt::Button)];
-    let places = &places[cfg.bar.floats() as usize..];
+    let places = [(tr("Expand the Start capsule"), StartAt::Capsule), (tr("In the middle"), StartAt::Middle), (tr("At its button"), StartAt::Button)];
+    let places = &places[cfg.bar.edge.upright() as usize..];
     let now = places.iter().map(|p| p.1).find(|p| *p == cfg.search.start_at).unwrap_or(StartAt::Button);
     let put = |to: StartAt| -> Change { Rc::new(move |c: &mut Config| c.search.start_at = to) };
-    l.pick(tr("Where Start opens"), "", &places.iter().map(|(name, to)| (*name, now == *to, put(*to))).collect::<Vec<_>>());
+    l.pick(tr("Where Start opens"), tr("The logo always opens its own capsule"), &places.iter().map(|(name, to)| (*name, now == *to, put(*to))).collect::<Vec<_>>());
     l.pick(tr("Size of Start"), "", picks!(cfg.search.start_size, search.start_size; tr("Small") => StartSize::Small, tr("Normal") => StartSize::Normal, tr("Large") => StartSize::Large));
     l.toggle(tr("Show pinned apps"), "", cfg.search.pinned, |c| c.search.pinned ^= true);
     if cfg.search.pinned {

@@ -825,7 +825,7 @@ impl App {
                 let _ = self.to.stats.send(None);
             }
         }
-        if !(self.st.cfg.status.seconds && self.st.cfg.status.shows(Symbol::Clock) && self.shows(|i| i == Island::Status)) {
+        if !(self.st.cfg.status.ticks_seconds() && self.st.cfg.status.shows(Symbol::Clock) && self.shows(|i| i == Island::Status)) {
             self.cancel(Tick::Clock);
         } else if !self.waiting(Tick::Clock) {
             self.after(Tick::Clock, 0);
@@ -2153,6 +2153,7 @@ impl App {
         (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None, None);
         self.st.keys = None;
         self.grab = crate::input::Grab::None;
+        self.st.bar_preview = None;
         self.st.pin_drag = None;
         self.st.start_folder = None;
         self.cancel(Tick::StartGroup);
@@ -2380,12 +2381,13 @@ impl App {
         let shared = shared(&st.apps);
         let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps, &shared);
         let bar = st.cfg.bar.pins.as_deref().map(mend);
+        let order = mend(&st.cfg.bar.app_order);
         let mut start = st.cfg.bar.start_pins.clone();
         if let Some(pins) = &mut start {
             pins.mend(|id| smooth_core::tasks::mend_pin(id, &st.shortcuts, &apps, &shared));
         }
         st.taskbar_pins = mend(&st.taskbar_pins);
-        self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
+        self.set(|c| (c.bar.pins, c.bar.start_pins, c.bar.app_order) = (bar, start, order));
     }
 
     /// Pin what was dropped between the apps to that place.
@@ -2401,8 +2403,10 @@ impl App {
         }
         smooth_core::tasks::put(&mut st.order, &ids, after);
         let pins = st.order.iter().filter(|o| ids.contains(o) || st.pins().contains(o)).cloned().collect();
+        let order = smooth_core::layout::reorder(&st.cfg.bar.app_order, &st.order);
         self.set(|c| {
             c.bar.pins = Some(pins);
+            c.bar.app_order = order;
             c.bar.hidden_apps.retain(|h| !ids.contains(h));
         });
     }
@@ -2456,7 +2460,9 @@ impl App {
             smooth_core::tasks::pins_first(&mut st.order, &pins);
             self.pins_were.clone_from(&pins);
         }
-        let mut tasks = smooth_core::tasks::arrange(&mut st.order, &pins, &pairs, &st.cfg.bar.hidden_apps);
+        // A live drag owns the order until the mouse button is released.
+        let saved = if matches!(self.grab, crate::input::Grab::App(..)) { &[][..] } else { st.cfg.bar.app_order.as_slice() };
+        let mut tasks = smooth_core::tasks::arrange_ordered(&mut st.order, &pins, &pairs, &st.cfg.bar.hidden_apps, saved);
         if st.cfg.bar.recent > 0 {
             for t in smooth_core::tasks::opened(&tasks, &st.tasks) {
                 st.closed.retain(|c| *c != t.id);
@@ -2729,6 +2735,7 @@ impl App {
             win::capture(None);
             self.let_go();
         }
+        self.st.start_from_logo = what == What::Start && from.is_some();
         if what != What::Switcher && self.panel() == Some(&What::Switcher) {
             self.clear_switch();
         }
@@ -2750,7 +2757,7 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Calendar | What::Quick(_) => Island::Status,
-            What::Start if floats(&self.st, &what) => Island::Apps,
+            What::Start => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
@@ -2901,7 +2908,14 @@ impl App {
             What::Settings(_) => {
                 self.st.drafts.remove(&Field::Find);
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [
+                    (Field::Name, &c.general.name),
+                    (Field::Words, &c.pill.words),
+                    (Field::Engine, &c.search.own),
+                    (Field::Github, &c.feeds.github),
+                    (Field::TimeFormat, &c.status.time_format),
+                    (Field::DateFormat, &c.status.date_format),
+                ] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -2924,7 +2938,10 @@ impl App {
         self.cover();
         match p.what {
             What::Switcher => self.clear_switch(),
-            What::Start => self.theirs.closed(),
+            What::Start => {
+                self.st.start_from_logo = false;
+                self.theirs.closed();
+            }
             _ => {}
         }
         self.commit_field();
@@ -3655,7 +3672,7 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
-        if was.look != now.look || was.general.language != now.general.language || was.bar.round_icons != now.bar.round_icons {
+        if was.look != now.look || was.general.language != now.general.language || was.bar.round_icons != now.bar.round_icons || was.bar.separate_capsules != now.bar.separate_capsules {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
             }
@@ -3762,7 +3779,15 @@ impl App {
             jobs::GITHUB.next();
             self.later(Tick::Github, 0);
         }
-        if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps || was.bar.always_show != now.bar.always_show || was.bar.recent != now.bar.recent {
+        if was.bar.app_order != now.bar.app_order && now.bar.app_order.is_empty() {
+            self.st.order.clear();
+        }
+        if was.bar.pins != now.bar.pins
+            || was.bar.app_order != now.bar.app_order
+            || was.bar.hidden_apps != now.bar.hidden_apps
+            || was.bar.always_show != now.bar.always_show
+            || was.bar.recent != now.bar.recent
+        {
             self.windows();
         }
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
