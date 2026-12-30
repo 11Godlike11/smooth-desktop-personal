@@ -410,7 +410,6 @@ impl App {
             }
             self.edge = edge;
         }
-        // Start borrows the Apps surface, but its contents do not use the dock lens.
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _))) && self.is_island(n, Slot::Bar(Island::Apps));
         self.point_at_tray(n, hit, at);
         if hit == self.hover {
@@ -1272,7 +1271,7 @@ impl App {
         let Some(y) = crate::views::start::letters(&self.st).into_iter().find(|x| x.0 == l).map(|x| x.1) else { return };
         let Some(n) = self.screens.iter().position(|s| s.m.id == monitor) else { return };
         let is_start = |s: &Slot| self.screens[n].surface(*s).is_some_and(|s| s.what == What::Start);
-        let Some(slot) = [Slot::Sheet, Slot::Pop, Slot::Bar(Island::Apps)].into_iter().find(is_start) else { return };
+        let Some(slot) = [Slot::Sheet, Slot::Pop].into_iter().find(is_start) else { return };
         let first = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.jump(cx, &What::Start, y));
         if let (Some(Ok(Some(p))), true) = (first, keys) {
             self.focus_on(n, slot, p);
@@ -1859,7 +1858,7 @@ impl App {
                 self.close(false);
                 self.before = before;
                 let from = self.screen(here).and_then(|s| {
-                    let bar = s.surface(Slot::Bar(Island::Apps)).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
+                    let bar = s.surface(Slot::Bar(Island::Start)).or_else(|| s.surface(Slot::Bar(Island::Apps))).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
                     let button = bar.page.out.spots.iter().find(|b| matches!(b.act, Act::Toggle(What::Start)));
                     Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
                 });

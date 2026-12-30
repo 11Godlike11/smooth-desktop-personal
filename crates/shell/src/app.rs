@@ -2757,7 +2757,7 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Calendar | What::Quick(_) => Island::Status,
-            What::Start => Island::Apps,
+            What::Start => Island::Start,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };

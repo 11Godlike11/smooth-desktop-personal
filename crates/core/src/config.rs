@@ -215,6 +215,7 @@ pub enum Island {
     Status,
     Pill,
     Apps,
+    Start,
     Memory,
     Cpu,
     Gpu,
@@ -234,6 +235,7 @@ impl Island {
         Island::Status,
         Island::Pill,
         Island::Apps,
+        Island::Start,
         Island::Memory,
         Island::Cpu,
         Island::Gpu,
@@ -251,9 +253,9 @@ impl Island {
     pub fn meter(self) -> bool {
         matches!(self, Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network)
     }
-    /// The pill, the apps and the clock are the bar itself; the rest can be switched off.
+    /// The logo keeps its place even when the Start button is hidden.
     pub fn fixed(self) -> bool {
-        matches!(self, Island::Pill | Island::Apps | Island::Status)
+        matches!(self, Island::Pill | Island::Apps | Island::Start | Island::Status)
     }
 }
 
@@ -573,7 +575,7 @@ pub struct Bar {
     pub profiles: BTreeMap<String, Profile>,
     /// Start follows the bar until its first edit.
     pub start_button: StartButton,
-    /// Leading or trailing end of the app island (top/bottom for upright bars).
+    /// Preferred side of Apps for older layouts and explicit placement. The saved rows take precedence.
     pub start_on_left: bool,
     pub start_pins: Option<crate::start::StartPins>,
     /// Persistent notification icon identities, in the order they were pinned: `guid:…`, or what `tray_key` says.
@@ -694,13 +696,25 @@ impl Bar {
         let at = after.and_then(|a| row.iter().position(|x| *x == a)).map_or(0, |n| n + 1);
         row.insert(at, i);
     }
+    /// Only explicit placement or migration should move Start next to Apps. A drag of either is independent.
+    pub fn place_start(&mut self, before: bool) {
+        self.start_on_left = before;
+        let Some(zone) = self.zone(Island::Apps) else { return };
+        for z in Self::ZONES {
+            self.row_mut(z).retain(|i| *i != Island::Start);
+        }
+        let row = self.row_mut(zone);
+        if let Some(at) = row.iter().position(|i| *i == Island::Apps) {
+            row.insert(at + usize::from(!before), Island::Start);
+        }
+    }
     /// Which of the ready-made layouts this is, in whatever order the islands are.
     pub fn layout(&self) -> Option<Layout> {
         if self.left.is_empty() && self.right.iter().all(|i| *i == Island::ShowDesktop) {
             return Some(Layout::Middle);
         }
-        let at = [Island::Apps, Island::Pill, Island::Status].map(|i| self.zone(i));
-        (at == [Some(Zone::Left), Some(Zone::Middle), Some(Zone::Right)]).then_some(Layout::Windows)
+        let at = [Island::Start, Island::Apps, Island::Pill, Island::Status].map(|i| self.zone(i));
+        (at == [Some(Zone::Left), Some(Zone::Left), Some(Zone::Middle), Some(Zone::Right)]).then_some(Layout::Windows)
     }
     /// Put the islands that are there into the places of a ready-made layout. Nothing changes if it is this one already.
     pub fn arrange(&mut self, to: Layout) {
@@ -719,11 +733,13 @@ impl Bar {
             }
             Layout::Windows => (vec![Apps], vec![Pill], widgets().chain(status).chain([ShowDesktop]).collect()),
         };
+        self.place_start(self.start_on_left);
     }
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
     pub fn reset_layout(&mut self) {
         let new = Bar::default();
         (self.left, self.order, self.right) = (new.left, new.order, new.right);
+        self.start_on_left = new.start_on_left;
         self.app_order.clear();
         self.place_tray();
         for s in self.screens.values_mut() {
@@ -781,6 +797,10 @@ impl Bar {
             if !seen.contains(&must) {
                 self.order.insert(at.min(self.order.len()), must);
             }
+        }
+        // Up to 1.1.0 Start was part of Apps. Migrate it once, after Apps itself has a valid row.
+        if !seen.contains(&Island::Start) {
+            self.place_start(self.start_on_left);
         }
         for s in self.screens.values_mut() {
             // The pill is what comes out when the rest of the bar is hidden.
@@ -1180,7 +1200,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Desktops, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Start, Desktops, Ai],
             left: vec![],
             right: vec![],
             locked: false,
@@ -1449,6 +1469,10 @@ impl Config {
             if c.bar.start_button == StartButton::Smooth {
                 c.bar.start_button = StartButton::Windows11;
             }
+        }
+        // An omitted row comes from Bar::default(), not an explicit choice of where Start belongs.
+        if t.get("bar").is_some_and(|b| b.get("order").is_none()) {
+            c.bar.order.retain(|i| *i != Island::Start);
         }
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
         if t.get("bar").is_some_and(|b| b.get("right").is_none()) && c.bar.order.last() == Some(&Island::ShowDesktop) {
@@ -1864,6 +1888,37 @@ mod tests {
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
     }
     #[test]
+    fn start_logo_migrates_once_and_can_move_independently_across_zones() {
+        use Island::*;
+        for before in [true, false] {
+            let mut c = Config::parse(&format!("[bar]\nright=['cpu','apps','status']\norder=['pill']\nstart_on_left={before}"));
+            let expected = if before { [Cpu, Start, Apps, Status] } else { [Cpu, Apps, Start, Status] };
+            assert_eq!(c.bar.right, expected);
+            c.bar.move_to(Start, Zone::Middle, Some(Pill));
+            c.bar.start_button = StartButton::Hidden;
+            let mut saved = Config::parse(&c.text().unwrap());
+            assert_eq!(saved, c);
+            assert_eq!(saved.bar.order, [Pill, Start]);
+            assert_eq!(saved.bar.right, [Cpu, Apps, Status]);
+            saved.bar.start_button = StartButton::Windows11;
+            saved.bar.repair();
+            assert_eq!(saved.bar.order, [Pill, Start]);
+            saved.bar.place_start(!before);
+            assert_eq!(saved.bar.start_on_left, !before);
+            saved.bar.place_start(before);
+            assert_eq!(saved.bar.right, expected);
+            assert_eq!(saved.bar.islands().filter(|i| *i == Start).count(), 1);
+            saved.bar.reset_layout();
+            assert_eq!(saved.bar.order, Bar::default().order);
+            assert_eq!(saved.bar.start_on_left, Bar::default().start_on_left);
+        }
+        let partial = Config::parse("[bar]\nleft=['apps']\nstart_on_left=true");
+        assert_eq!(partial.bar.left, [Start, Apps]);
+        let duplicates = Config::parse("[bar]\nleft=['start','start']\norder=['apps','pill','start','status']\nright=['start']");
+        assert_eq!(duplicates.bar.left, [Start]);
+        assert_eq!(duplicates.bar.islands().filter(|i| *i == Start).count(), 1);
+    }
+    #[test]
     fn manual_positions_survive_config_round_trip_without_changing_pins() {
         use Island::*;
         let mut c = Config::parse("[bar]\nleft=['apps']\norder=['cpu','pill','memory']\nright=['status','desktops']\npins=['editor']");
@@ -1872,7 +1927,7 @@ mod tests {
         c.bar.move_to(Apps, Zone::Middle, Some(Cpu));
         c.bar.app_order = vec!["terminal".into(), "editor".into(), "terminal".into()];
         let mut restored = Config::parse(&c.text().unwrap());
-        assert_eq!(restored.bar.left, [Memory]);
+        assert_eq!(restored.bar.left, [Memory, Start]);
         assert_eq!(restored.bar.order, [Cpu, Apps]);
         assert_eq!(restored.bar.right, [Status, Pill, Desktops]);
         assert_eq!(restored.bar.app_order, ["terminal", "editor"]);
@@ -1885,8 +1940,8 @@ mod tests {
     fn an_island_is_in_one_row_only() {
         use Island::*;
         let mut c = Config::parse("[bar]\nleft = ['disk', 'disk', 'tray']\nright = ['tray', 'status']\norder = ['disk', 'pill', 'status', 'apps', 'cpu']").bar;
-        assert_eq!((&c.left[..], &c.order[..], &c.right[..]), (&[Disk, Tray][..], &[Pill, Apps, Cpu][..], &[Status][..]));
-        assert_eq!(c.islands().collect::<Vec<_>>(), [Disk, Tray, Pill, Apps, Cpu, Status]);
+        assert_eq!((&c.left[..], &c.order[..], &c.right[..]), (&[Disk, Tray][..], &[Pill, Apps, Start, Cpu][..], &[Status][..]));
+        assert_eq!(c.islands().collect::<Vec<_>>(), [Disk, Tray, Pill, Apps, Start, Cpu, Status]);
         c.put(Github, Some(Zone::Right));
         c.put(ShowDesktop, Some(Zone::Right));
         c.put(Memory, Some(Zone::Right));
@@ -1894,14 +1949,14 @@ mod tests {
         c.put(Disk, Some(Zone::Middle));
         c.put(Disk, Some(Zone::Middle));
         c.put(Cpu, None);
-        assert_eq!((&c.left[..], &c.order[..], c.zone(Cpu)), (&[Tray][..], &[Pill, Apps, Disk][..], None));
+        assert_eq!((&c.left[..], &c.order[..], c.zone(Cpu)), (&[Tray][..], &[Pill, Apps, Start, Disk][..], None));
         c.move_to(Pill, Zone::Left, None);
         c.move_to(Apps, Zone::Left, Some(Tray));
-        assert_eq!((&c.left[..], &c.order[..]), (&[Pill, Tray, Apps][..], &[Disk][..]));
+        assert_eq!((&c.left[..], &c.order[..]), (&[Pill, Tray, Apps][..], &[Start, Disk][..]));
         // What the bar cannot do without comes back into the middle.
         c.left.clear();
         c.repair();
-        assert_eq!(c.order, [Pill, Disk, Apps]);
+        assert_eq!(c.order, [Start, Pill, Disk, Apps]);
         let all = Config { bar: c, ..Default::default() };
         assert_eq!(Config::parse(&toml::to_string_pretty(&all).unwrap()), all);
     }
@@ -1909,11 +1964,11 @@ mod tests {
     fn the_button_for_the_desktop_keeps_its_corner() {
         use Island::*;
         let old = Config::parse("[bar]\norder = ['status', 'pill', 'apps', 'show-desktop']").bar;
-        assert_eq!((&old.order[..], &old.right[..]), (&[Status, Pill, Apps][..], &[ShowDesktop][..]));
+        assert_eq!((&old.order[..], &old.right[..]), (&[Status, Pill, Apps, Start][..], &[ShowDesktop][..]));
         // Elsewhere it was one of the row, and so it is wherever somebody has put it since.
         let old = Config::parse("[bar]\norder = ['show-desktop', 'status', 'pill', 'apps']").bar;
         assert_eq!((old.order[0], old.right.len()), (ShowDesktop, 0));
-        assert_eq!(Config::parse("[bar]\nright = []\norder = ['status', 'pill', 'apps', 'show-desktop']").bar.order[3], ShowDesktop);
+        assert_eq!(Config::parse("[bar]\nright = []\norder = ['status', 'pill', 'apps', 'show-desktop']").bar.order[4], ShowDesktop);
     }
     #[test]
     fn a_ready_made_layout_moves_what_is_there() {
@@ -1923,17 +1978,17 @@ mod tests {
         b.put(Github, Some(Zone::Middle));
         b.toggle_tray_pin("app:chat:1");
         b.arrange(Layout::Windows);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Desktops, Ai, Github, Tray, Status, ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps, Start][..], &[Pill][..], &[Disk, Memory, Cpu, Desktops, Ai, Github, Tray, Status, ShowDesktop][..]));
         // Choosing it again leaves alone what was moved since.
         b.right.swap(0, 1);
         b.arrange(Layout::Windows);
         assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Memory));
         b.arrange(Layout::Middle);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Desktops, Ai][..], &[ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Start, Desktops, Ai][..], &[ShowDesktop][..]));
         b.put(Status, Some(Zone::Right));
         assert_eq!(b.layout(), None);
         b.reset_layout();
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Desktops, Ai][..], &[][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Start, Desktops, Ai][..], &[][..]));
     }
     #[test]
     fn a_bar_on_some_screens() {
@@ -2019,7 +2074,7 @@ mod tests {
     fn one_bad_value_costs_one_value() {
         let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
         assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.62, "Ola", 100.0));
-        for must in [Island::Pill, Island::Apps, Island::Status] {
+        for must in [Island::Pill, Island::Apps, Island::Start, Island::Status] {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
         assert_eq!(Config::parse("not toml ["), Config::default());
@@ -2028,7 +2083,7 @@ mod tests {
     fn one_unknown_entry_does_not_cost_the_list() {
         // An island of a newer version, after going back to this one.
         let c = Config::parse("[bar]\norder = [\"tray\", \"status\", \"from-tomorrow\", \"apps\", \"pill\"]\npins = [\"a\", 7, \"b\"]\n");
-        assert_eq!(c.bar.order, [Island::Tray, Island::Status, Island::Apps, Island::Pill]);
+        assert_eq!(c.bar.order, [Island::Tray, Island::Status, Island::Apps, Island::Start, Island::Pill]);
         assert_eq!(c.bar.pins, Some(vec!["a".into(), "b".into()]));
         let c = Config::parse("[ai.accounts]\nclaude = \"hidden\"\ncodex = \"somewhere\"\n");
         assert_eq!(c.ai.accounts, BTreeMap::from([("claude".into(), Showing::Hidden)]));

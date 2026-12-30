@@ -20,7 +20,7 @@ use smooth_platform::tray::Pace;
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
-/// The sprite of the mark, among those of the apps, and the picture for it among the chosen ones.
+/// Stable key for the Start sprite and its custom image.
 pub const START: &str = "start:";
 pub const BIN: &str = "shell:RecycleBinFolder";
 /// The picture of a screenshot in the pill.
@@ -260,7 +260,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
-        Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
+        Island::Status | Island::Apps | Island::Start | Island::Tray | Island::Desktops => None,
     }
 }
 
@@ -626,6 +626,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill if f.down => return brief(f, st, st.pill(ctx.monitor)),
         Island::Pill => return pill(f, st, ctx),
         Island::Apps => return apps(f, st, ctx),
+        Island::Start => return start_button(f, st),
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
@@ -1006,32 +1007,29 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
     }
 }
 
+/// The whole capsule is one button. Leaving its drag key empty lets a drag move
+/// just this island, independent of both the app order and the dock's magnifier.
+fn start_button(f: &mut Flow, st: &State) {
+    f.add(44.0, |ui, r| {
+        let bar = &st.cfg.bar;
+        let draw = match bar.start_button {
+            StartButton::Picture => bar.icons.get(START).and_then(|p| st.icon(p)).map_or(Drawn::Start(StartButton::Windows11), |b| Drawn::Icon(b, 1.0)),
+            StartButton::Hidden => Drawn::Start(StartButton::Windows11),
+            style => Drawn::Start(style),
+        };
+        ui.out.sprites.push(Sprite { key: START.into(), r: r.center(bar.icon_size, bar.icon_size), draw, badge: None, magnify: false });
+        let s = ui.spot(r, tr("Start"), super::radius(st, &What::Island(Island::Start), (r.w, r.h)), Act::Toggle(What::Start));
+        s.alt = Act::Open(What::Menu(Menu::System));
+        s.pic = Some(START.into());
+    });
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let (c, edge) = (f.c, edge(st));
     let icon = st.cfg.bar.icon_size;
     let title = titles(st, ctx).0;
     f.gap(5.0);
     let tasks = st.tasks_on(ctx.monitor);
-    // Without the button there has to be another way to Start, and something else on the island.
-    let start = st.cfg.bar.start_button;
-    let show_start = start != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty();
-    let draw_start = |f: &mut Flow| {
-        f.add(SLOT, |ui, r| {
-            let a = cell(r, edge, 36.0, 32.0);
-            let draw = match start {
-                StartButton::Picture => st.cfg.bar.icons.get(START).and_then(|p| st.icon(p)).map_or(Drawn::Start(StartButton::Windows11), |b| Drawn::Icon(b, 1.0)),
-                StartButton::Hidden => Drawn::Start(StartButton::Windows11),
-                style => Drawn::Start(style),
-            };
-            ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw, badge: None, magnify: true });
-            let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
-            s.alt = Act::Open(What::Menu(Menu::System));
-            s.pic = Some(START.into());
-        });
-    };
-    if show_start && st.cfg.bar.start_on_left {
-        draw_start(f);
-    }
     let n = tasks.len().min(ctx.apps);
     for (i, t) in tasks[..n].iter().enumerate() {
         let title = if t.windows.is_empty() { 0.0 } else { title };
@@ -1119,9 +1117,6 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.alt = Act::Open(What::Menu(Menu::RecycleBin));
             s.tip = st.cfg.bar.labels.then(|| tr("Recycle Bin").into());
         });
-    }
-    if show_start && !st.cfg.bar.start_on_left {
-        draw_start(f);
     }
     f.gap(5.0);
 }
@@ -1836,6 +1831,25 @@ mod tests {
         assert_eq!(says(false), ["0 KB/s", "88 KB/s", "1.3 MB/s", "14.9 MB/s", "298 MB/s"]);
         assert_eq!(says(true), ["0 Kbps", "720 Kbps", "11.2 Mbps", "125 Mbps", "2.5 Gbps"]);
         assert_eq!([false, true].map(|bits| super::wide_speed(&Bar { bits, ..Default::default() })), ["88.8 MB/s", "88.8 Mbps"]);
+    }
+
+    #[test]
+    fn start_logo_never_takes_an_app_slot() {
+        use super::*;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let mut st = State::new(Default::default(), plain());
+        let ctx = Ctx { apps: 2, monitor: st.main, w: 1366.0, h: 768.0 };
+        st.tasks = (0..2).map(|n| smooth_core::tasks::Task { id: n.to_string(), pinned: true, ..Default::default() }).collect();
+        for &edge in Edge::ALL {
+            st.cfg.bar.edge = edge;
+            for &style in StartButton::ALL {
+                st.cfg.bar.start_button = style;
+                assert_eq!(edge.turn(size(&st, &sh, ctx, Island::Apps)), (10.0 + 2.0 * SLOT, H));
+                if style != StartButton::Hidden {
+                    assert_eq!(edge.turn(size(&st, &sh, ctx, Island::Start)), (44.0, H));
+                }
+            }
+        }
     }
 
     #[test]

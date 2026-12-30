@@ -319,6 +319,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Desktops => tr("Virtual desktops"),
         Island::Pill => tr("Pill"),
         Island::Apps => tr("Apps"),
+        Island::Start => tr("Start button"),
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
         Island::Gpu => tr("Graphics card"),
@@ -746,12 +747,17 @@ fn bar(l: &mut List) {
 fn islands(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
+    let visible = |i: &Island| match i {
+        Island::Tray => cfg.bar.has_tray(),
+        Island::Start => cfg.bar.start_button != StartButton::Hidden || !cfg.general.win_key,
+        _ => true,
+    };
     if let Some(key) = only(l) {
         if !has_bar(l, &key) {
             return;
         }
         l.section(tr("On the bar of this screen"));
-        for i in cfg.bar.islands().filter(|i| *i != Island::Pill && (*i != Island::Tray || cfg.bar.has_tray())) {
+        for i in cfg.bar.islands().filter(visible).filter(|i| *i != Island::Pill) {
             let (on, key) = (cfg.bar.is_on(i, &key), key.clone());
             let act = Act::Set(Rc::new(move |c: &mut Config| {
                 c.bar.on_screen(&key, |s| {
@@ -775,7 +781,7 @@ fn islands(l: &mut List) {
         false if st.rtl => [tr("Right"), tr("Left")],
         false => [tr("Left"), tr("Right")],
     };
-    for i in Island::ALL.iter().copied() {
+    for i in Island::ALL.iter().copied().filter(visible) {
         let now = cfg.bar.zone(i);
         let places = [(tr("Off"), None), (ends[0], Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (ends[1], Some(Zone::Right))];
         // The tray is there as soon as something is pinned to it.
@@ -788,13 +794,8 @@ fn islands(l: &mut List) {
                 })
             })
             .collect();
-        match i {
-            Island::Tray if !cfg.bar.has_tray() => {}
-            _ => {
-                let sub = l.room(i);
-                l.pick(island_name(i), sub, &places)
-            }
-        }
+        let sub = l.room(i);
+        l.pick(island_name(i), sub, &places);
         if i == Island::Disk && now.is_some() {
             l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             // Known since the island measures them.
@@ -1130,6 +1131,16 @@ fn start_buttons(l: &mut List) {
     }
 }
 
+/// Only show a selected shortcut while Start is still next to Apps in the same zone.
+fn start_side(bar: &Bar) -> Option<bool> {
+    let row = bar.row(bar.zone(Island::Apps)?);
+    row.windows(2).find_map(|pair| match pair {
+        [Island::Start, Island::Apps] => Some(true),
+        [Island::Apps, Island::Start] => Some(false),
+        _ => None,
+    })
+}
+
 fn search(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -1149,8 +1160,16 @@ fn search(l: &mut List) {
     start_buttons(l);
     let now = cfg.bar.start_button;
     if now != StartButton::Hidden || !cfg.general.win_key {
-        let (first, last) = if cfg.bar.edge.upright() { (tr("Top"), tr("Bottom")) } else { (tr("Left"), tr("Right")) };
-        l.pick(tr("Position"), tr("Start button"), picks!(cfg.bar.start_on_left, bar.start_on_left; first => true, last => false));
+        let (first, last) = if cfg.bar.edge.upright() {
+            (tr("Top"), tr("Bottom"))
+        } else if st.rtl {
+            (tr("Right"), tr("Left"))
+        } else {
+            (tr("Left"), tr("Right"))
+        };
+        let side = start_side(&cfg.bar);
+        let choices = [(first, true), (last, false)].map(|(label, before)| (label, side == Some(before), Rc::new(move |c: &mut Config| c.bar.place_start(before)) as Change));
+        l.pick(tr("Position"), tr("Icons of the apps"), &choices);
     }
     l.toggle(tr("Use the Start menu of Windows"), if cfg.general.search_key { tr("Win+S still opens this one") } else { "" }, cfg.search.windows_start, |c| c.search.windows_start ^= true);
     let places = [(tr("Expand the Start capsule"), StartAt::Capsule), (tr("In the middle"), StartAt::Middle), (tr("At its button"), StartAt::Button)];
@@ -1531,6 +1550,19 @@ fn short_url(u: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn start_logo_shortcuts_track_dragged_neighbours() {
+        let mut bar = Bar::default();
+        for before in [true, false] {
+            bar.place_start(before);
+            assert_eq!(start_side(&bar), Some(before));
+            bar.move_to(Island::Start, Zone::Left, None);
+            assert_eq!(start_side(&bar), None);
+            bar.move_to(Island::Start, Zone::Middle, None);
+            assert_eq!(start_side(&bar), None);
+        }
+    }
+
     #[test]
     fn every_setting_is_on_one_page_or_stays_when_all_start_over() {
         // What people have put together themselves, or what is not on a page at all.

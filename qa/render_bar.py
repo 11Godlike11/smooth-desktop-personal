@@ -9,11 +9,18 @@ def main():
     views = {
         "clock-light": ["bar-personal", "light", "screen=1366x768", "set=status.two_lines=true", 'set=status.date="iso"'],
         "clock-dark": ["bar-personal", "scale=1.25", "screen=1366x768", "set=status.seconds=true"],
-        "start-left": ["bar-personal", "light", "screen=1366x768", "open=start", "set=bar.start_on_left=true"],
-        "start-right": ["bar-personal", "screen=1366x768", "open=start", "set=bar.start_on_left=false"],
         "logo-picker": ["settings-search", "light"],
         "ime-tip": ["bar-personal", "light", "scale=1.5", "screen=1366x768", "open=tip-ime"],
     }
+    # Render matching pairs so the app icons and drop position can be compared directly.
+    starts = {
+        "start-left": ["bar-personal", "light", "screen=1366x768", "set=bar.start_on_left=true"],
+        "start-right": ["bar-personal", "screen=1366x768", "set=bar.start_on_left=false"],
+        "start-moved": ["bar-personal-moved", "light", "screen=1024x640", "scale=1.25", 'set=search.start_at="middle"'],
+    }
+    for name, options in starts.items():
+        views[name + "-closed"] = options
+        views[name] = [*options, "open=start-logo"]
     for name, (view, *options) in views.items():
         target = out / f"{name}.png"
         subprocess.run([str(program), "--render", view, str(target), "zh-cn", *options], check=True, timeout=25)

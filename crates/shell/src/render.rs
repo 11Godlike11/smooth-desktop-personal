@@ -9,7 +9,7 @@ use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Contrast};
-use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
+use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize, Zone};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Day, Hour, Sky, Town, Weather};
@@ -144,9 +144,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
-        "bar-personal" => {
+        "bar-personal" | "bar-personal-moved" => {
+            st.cfg.bar.left.clear();
             st.cfg.bar.order = vec![Island::Apps, Island::Desktops, Island::Pill, Island::Status];
             st.cfg.bar.right.clear();
+            st.cfg.bar.place_start(st.cfg.bar.start_on_left);
+            if name == "bar-personal-moved" {
+                st.cfg.bar.move_to(Island::Start, Zone::Right, None);
+            }
             st.keyboard.layouts[0] = smooth_core::keyboard::Layout { id: 0x0804, language: "zh".into(), region: "CN".into(), name: "中文(简体)".into(), short: "ZH".into() };
             st.keyboard.id = 0x0804;
             st.keyboard.sign = Some("中");
@@ -237,6 +242,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-logo" => {
+            st.start_from_logo = true;
+            What::Start
+        }
         "start-small" => {
             st.cfg.search.start_size = StartSize::Small;
             What::Start
@@ -879,14 +888,33 @@ fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
     }
     let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
     let s = edge.seat(screen, r);
-    let first = st.cfg.bar.start_on_left != layout::mirrored(st);
-    let at = match w {
-        What::Start if !first => s.end() - 5.0 - views::bar::SLOT,
-        What::Start => s.at + 5.0,
-        _ => s.at + 5.0 + 2.0 * views::bar::SLOT,
-    };
+    let at = s.at + 5.0 + 2.0 * views::bar::SLOT;
     edge.place(screen, Seat { at, len: views::bar::SLOT, ..s })
 }
+
+#[test]
+fn start_logo_and_app_buttons_have_separate_hit_targets() {
+    use crate::ui::tests::{screen, state, Easel};
+    let mut st = state();
+    st.tasks.push(Task { id: "editor".into(), pinned: true, ..Default::default() });
+    let ctx = Ctx { apps: 1, ..screen(768.0) };
+    let easel = Easel::new();
+    let sh = Gfx::fonts().unwrap();
+    let draw = |i| {
+        let what = What::Island(i);
+        let size = views::size(&st, &sh, ctx, &what);
+        let out = easel.draw(&st, ctx, size, |ui| views::draw(ui, &what));
+        out.spots.into_iter().rev().find(|s| s.r.contains(size.0 / 2.0, size.1 / 2.0)).unwrap()
+    };
+    let logo = draw(Island::Start);
+    assert!(matches!(logo.act, Act::Toggle(What::Start)));
+    assert!(matches!(logo.alt, Act::Open(What::Menu(Menu::System))));
+    assert!(logo.drag.is_none(), "the logo moves its capsule, not an app");
+    let app = draw(Island::Apps);
+    assert_eq!(app.act.app().map(String::as_str), Some("editor"));
+    assert_eq!(app.drag.as_deref(), Some("editor"));
+}
+
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: (f32, f32), scale: f32, scroll: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: screen.0, h: screen.1 };
@@ -900,7 +928,10 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                 st.islands_on(ctx.monitor).any(|i| i == owner).then(|| (owner, views::size(st, sh, ctx, &p.what)))
             });
             all = overlay::arrange(st, sh, &mut ctx, panel.as_ref(), grown);
-            beside = panel.filter(|_| grown.is_none()).map(|p| (overlay::place_of(st, sh, ctx, &p, None), p.what));
+            beside = panel.filter(|_| grown.is_none()).map(|mut p| {
+                p.from = layout::anchored(&p.what, p.from, &all);
+                (overlay::place_of(st, sh, ctx, &p, None), p.what)
+            });
             let far = all.iter().map(|a| a.1).chain(beside.iter().map(|b| b.0)).map(|r| edge.seat(screen, r).far()).fold(90.0, f32::max);
             edge.turn((edge.turn(screen).0, far + 40.0))
         }
@@ -992,7 +1023,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk];
+    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Start, Island::Ai, Island::Disk];
     cfg.bar.right = vec![Island::ShowDesktop];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();

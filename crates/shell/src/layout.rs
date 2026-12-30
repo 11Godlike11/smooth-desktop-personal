@@ -54,9 +54,12 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         items.retain(|i| i.kind != Island::Pill);
     }
     // The apps take what the others leave.
-    let always = if bar.recycle_bin { 2.0 } else { 1.0 } * bar::SLOT;
+    let always = if bar.recycle_bin { bar::SLOT } else { 0.0 };
     let owner = grown.map(|(i, _)| i);
     let (n, titles) = (st.tasks_on(ctx.monitor).len(), bar::titles(st, *ctx).1);
+    if n == 0 && !bar.recycle_bin {
+        items.retain(|i| i.kind != Island::Apps);
+    }
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
         let (least, room) = (10.0 + always, width - margin * 2.0 - others - titles);
@@ -79,14 +82,6 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     if let Some((i, s)) = grown {
         // A panel stays over its island. At an end of the bar it opens towards the middle, and next to the pill away from that.
         let hold = match bar.zone(i) {
-            // Expanding Start replaces Apps. Anchor at the end containing the logo, even after reordering.
-            _ if i == Island::Apps => {
-                if bar.start_on_left {
-                    0.0
-                } else {
-                    1.0
-                }
-            }
             Some(Zone::Left) => 0.0,
             Some(Zone::Right) => 1.0,
             _ if bar.zone(Island::Pill) != Some(Zone::Middle) => 0.5,
@@ -160,14 +155,24 @@ pub fn widget_owner(what: &What) -> Option<Island> {
 }
 /// Opening one panel closes the one before, which can move its island.
 pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
-    let Some(island) = widget_owner(what) else { return from };
+    let island = match what {
+        What::Start => Island::Start,
+        _ => match widget_owner(what) {
+            Some(i) => i,
+            None => return from,
+        },
+    };
     places.iter().find(|p| p.0 == island).map_or(from, |p| p.1)
 }
 
 /// Islands that are switched on and find no room on a screen.
 pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
     let there = islands(st, sh, &mut ctx, None);
-    let empty = |i: Island| i == Island::Tray && st.cfg.bar.edge.turn(bar::size(st, sh, ctx, i)).0 == 0.0;
+    let empty = |i: Island| match i {
+        Island::Tray => st.cfg.bar.edge.turn(bar::size(st, sh, ctx, i)).0 == 0.0,
+        Island::Apps => !st.cfg.bar.recycle_bin && st.tasks_on(ctx.monitor).is_empty(),
+        _ => false,
+    };
     st.islands_on(ctx.monitor).filter(|i| !empty(*i) && !there.iter().any(|t| t.0 == *i)).collect()
 }
 /// Where along the bar a pill of that length goes when it comes out without the others: into the middle, or to its end.
@@ -495,31 +500,59 @@ mod tests {
         st.tasks = (0..12).map(|i| smooth_core::tasks::Task { id: i.to_string(), pinned: true, ..Default::default() }).collect();
     }
     #[test]
-    fn start_logo_keeps_its_end_of_the_same_capsule_after_a_move() {
+    fn start_logo_follows_drag_without_moving_apps_or_replacing_the_pill() {
+        use crate::overlay::{arrange, grows_from, place_of, Panel};
         let sh = shared();
-        let (mut ctx, mut st) = screen(1920.0, 1080.0);
-        st.cfg.search.start_at = smooth_core::config::StartAt::Middle;
-        st.start_from_logo = true;
-        let owner = crate::overlay::grows_from(&st, &What::Start).unwrap();
-        assert_eq!(owner, Island::Apps);
-        let apps = |places: Vec<(Island, Rect)>| places.into_iter().find(|p| p.0 == Island::Apps).unwrap().1;
-        for edge in [Edge::Bottom, Edge::Top] {
-            st.cfg.bar.edge = edge;
-            for zone in Bar::ZONES {
-                st.cfg.bar.put(Island::Apps, Some(zone));
-                for (left, rtl) in [(true, false), (false, false), (true, true), (false, true)] {
-                    st.cfg.bar.start_on_left = left;
-                    st.rtl = rtl;
-                    let before = apps(islands(&st, &sh, &mut ctx, None));
-                    let menu = apps(islands(&st, &sh, &mut ctx, Some((owner, (480.0, 560.0)))));
-                    let margin = st.cfg.bar.distance;
-                    let origin = if left != rtl { before.x } else { before.right() - menu.w };
-                    assert!((menu.x - origin.clamp(margin, ctx.w - margin - menu.w)).abs() < 1.0);
-                    assert_eq!((menu.w, menu.h), (480.0, 560.0));
-                    assert_eq!(apps(islands(&st, &sh, &mut ctx, None)), before);
+        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (800.0, 540.0)] {
+            let (mut ctx, mut st) = screen(w, h);
+            st.cfg.search.start_at = smooth_core::config::StartAt::Middle;
+            st.start_from_logo = true;
+            st.tasks = (0..12).map(|i| smooth_core::tasks::Task { id: i.to_string(), pinned: true, ..Default::default() }).collect();
+            for edge in Edge::ALL.iter().copied() {
+                st.cfg.bar.edge = edge;
+                for zone in Bar::ZONES {
+                    st.cfg.bar.move_to(Island::Start, zone, None);
+                    for rtl in [false, true] {
+                        st.rtl = rtl;
+                        let rest = arrange(&st, &sh, &mut ctx, None, None);
+                        let logo = rest.iter().find(|p| p.0 == Island::Start).unwrap().1;
+                        let from = anchored(&What::Start, Rect::default(), &rest);
+                        assert_eq!(from, logo);
+                        let before = ctx.apps;
+                        let open = Panel { what: What::Start, monitor: ctx.monitor, from };
+                        assert!(grows_from(&st, &open.what).is_none());
+                        let shown = arrange(&st, &sh, &mut ctx, Some(&open), None);
+                        assert_eq!(rest, shown);
+                        assert_eq!(ctx.apps, before);
+                        let menu = place_of(&st, &sh, ctx, &open, None);
+                        let seat = edge.seat((w, h), menu);
+                        let along = edge.turn((w, h)).0;
+                        let target = edge.seat((w, h), logo).middle() - seat.len / 2.0;
+                        assert!((seat.at - target.clamp(MARGIN, along - MARGIN - seat.len)).abs() < 0.01);
+                        assert!(seat.off >= strip(&st) && on_screen(ctx, menu));
+                        let apps = shown.iter().find(|p| p.0 == Island::Apps).unwrap().1;
+                        assert!(apart(logo, apps) && apart(menu, apps));
+                    }
                 }
             }
         }
+    }
+    #[test]
+    fn start_logo_and_apps_can_be_hidden_independently() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1366.0, 768.0);
+        let visible = |st: &State, ctx: &mut Ctx| {
+            let row = islands(st, &sh, ctx, None);
+            [Island::Start, Island::Apps].map(|i| row.iter().any(|p| p.0 == i))
+        };
+        assert_eq!(visible(&st, &mut ctx), [true, false]);
+        st.cfg.bar.recycle_bin = true;
+        assert_eq!(visible(&st, &mut ctx), [true, true]);
+        st.cfg.general.win_key = true;
+        st.cfg.bar.start_button = smooth_core::config::StartButton::Hidden;
+        assert_eq!(visible(&st, &mut ctx), [false, true]);
+        st.cfg.general.win_key = false;
+        assert_eq!(visible(&st, &mut ctx), [true, true]);
     }
     #[test]
     fn islands_keep_to_their_ends_on_every_screen() {
@@ -586,6 +619,7 @@ mod tests {
         let sh = shared();
         let mut st = screen(0.0, 0.0).1;
         st.cfg.bar.order = Island::ALL.to_vec();
+        st.tasks = vec![smooth_core::tasks::Task { id: "one".into(), pinned: true, ..Default::default() }];
         for (edge, w) in Edge::ALL.iter().flat_map(|e| [1920.0, 1366.0, 1080.0, 800.0].map(|w| (*e, w))) {
             st.cfg.bar.edge = edge;
             let size = edge.turn((w, 900.0));
@@ -751,6 +785,7 @@ mod tests {
         for order in [[Island::Status, Island::Pill, Island::Apps], [Island::Apps, Island::Pill, Island::Status]] {
             let (mut ctx, mut st) = screen(2560.0, 1440.0);
             st.cfg.bar.order = order.to_vec();
+            st.tasks = vec![smooth_core::tasks::Task { id: "one".into(), pinned: true, ..Default::default() }];
             let open = islands(&st, &sh, &mut ctx, Some((Island::Pill, (640.0, 615.0))));
             let rest = islands(&st, &sh, &mut ctx, None);
             let old = open.iter().find(|(i, _)| *i == Island::Apps).unwrap().1;

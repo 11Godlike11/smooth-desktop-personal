@@ -106,7 +106,9 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
     if *w == What::Start {
-        return st.cfg.bar.edge.upright() || st.start_at() != StartAt::Capsule;
+        // Even a large Start menu must leave the running apps in their original slots.
+        // It grows out of the logo with unfold(), outside the bar's layout.
+        return true;
     }
     panel_owner(w).is_some() && st.cfg.bar.floats()
 }
@@ -114,7 +116,7 @@ pub fn floats(st: &State, w: &What) -> bool {
 /// The island that normally expands, even when the panel is set to float.
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
-        What::Start => Some(Island::Apps),
+        What::Start => Some(Island::Start),
         What::Home | What::Player | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => layout::widget_owner(w),
@@ -303,6 +305,8 @@ pub struct Overlay {
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
     pop: Option<Surface>,
+    /// Remember which animation to reverse when close() resets the keyboard preference.
+    fold_to_start: bool,
     sheet: Option<Surface>,
     menu: Option<Surface>,
     note: Option<Surface>,
@@ -396,6 +400,7 @@ impl Overlay {
             bar: vec![],
             carriers: vec![],
             pop: None,
+            fold_to_start: false,
             sheet: None,
             menu: None,
             note: None,
@@ -696,14 +701,18 @@ impl Overlay {
         // The point of a place that is closest to the edge.
         let grow = edge.anchor();
         let foot = |r: Rect| (r.x + r.w * grow.0, r.y + r.h * grow.1);
-        // Beside an upright bar a panel comes out of its island and goes back into it.
+        // Use the actual on-screen position on both opening and closing. The icon can live in
+        // any zone, independently of Apps. Only the monitor owning the menu runs the animation.
         let (side, scale) = (self.side, self.scale);
-        let source = |w: &What, bar: &[(Island, Surface)]| {
-            let i = panel_owner(w).filter(|i| edge.upright() && !centred(st, w) && side.shows(*i))?;
+        let to_logo = panel.as_ref().is_some_and(|p| p.what == What::Start && st.start_at() == StartAt::Capsule);
+        let was_logo = std::mem::replace(&mut self.fold_to_start, to_logo);
+        let source = |w: &What, bar: &[(Island, Surface)], logo: bool| {
+            let eligible = if *w == What::Start { logo } else { edge.upright() };
+            let i = panel_owner(w).filter(|i| eligible && side.shows(*i))?;
             let r = bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)?;
             Some(Shape { rect: px(r, scale), radius: views::radius(st, &What::Island(i), (r.w, r.h)) * scale })
         };
-        let source_was = panel.as_ref().and_then(|p| source(&p.what, &self.bar));
+        let source_was = panel.as_ref().and_then(|p| source(&p.what, &self.bar, to_logo));
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let size = (self.m.w as f32, self.m.h as f32);
         let first = self.bar.is_empty();
@@ -735,10 +744,6 @@ impl Overlay {
                     };
                     let mut update = || -> Result<()> {
                         // It is raised in any case: when painting is tried again, it counts as open already.
-                        if *i == Island::Apps && !edge.upright() {
-                            let left = st.cfg.bar.start_on_left != layout::mirrored(st);
-                            s.glass.set_anchor(if left { 0.0 } else { 1.0 }, grow.1)?;
-                        }
                         let painted = s.update(&cx, &what, *r, dirty, spring);
                         if opens || held {
                             s.glass.lift((0.0, 0.0), motion.feedback())?;
@@ -748,7 +753,7 @@ impl Overlay {
                                 self.bars.Children()?.InsertAtTop(&c.visual)?;
                             }
                         }
-                        if *i == Island::Apps {
+                        if *i == Island::Start {
                             s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
                         }
                         painted
@@ -830,6 +835,13 @@ impl Overlay {
             }
         }
         let popover = floating(&panel, false);
+        // A hovering window preview is not the origin of Start. Retire it before unfolding the menu.
+        if to_logo && self.pop.as_ref().is_some_and(|s| s.what != What::Start) {
+            if let Some(previous) = self.pop.take() {
+                note(previous.glass.fade_out(motion.content_out()));
+                self.leaving.push((previous, None));
+            }
+        }
         let grows = if popover.as_ref().is_some_and(|p| centred(st, &p.what)) { (0.5, 0.5) } else { grow };
         let sheet_anchor = if at_bar {
             grow
@@ -940,7 +952,7 @@ impl Overlay {
                     }
                     note(match s.what {
                         What::StartFolder(_) => s.fold(motion, folder_icon),
-                        _ => match source(&s.what, &self.bar) {
+                        _ => match source(&s.what, &self.bar, was_logo) {
                             Some(to) => s.fold(motion, Some(to)),
                             None => s.glass.pop_out(motion.popover().mul_f32(0.8)),
                         },
@@ -1756,7 +1768,7 @@ mod tests {
             let place = |all: &[(Island, Rect)], i: Island| all.iter().find(|p| p.0 == i).map(|p| p.1).unwrap();
             let free = arrange(&st, &sh, &mut ctx, None, None);
             assert!(st.pill_lies(0) && place(&free, Island::Pill).w > views::bar::PILL_H, "it has room");
-            for (what, i) in [(What::Home, Island::Pill), (What::Start, Island::Apps), (What::Quick(Quick::Main), Island::Status), (What::Weather, Island::Status)] {
+            for (what, i) in [(What::Home, Island::Pill), (What::Start, Island::Start), (What::Quick(Quick::Main), Island::Status), (What::Weather, Island::Status)] {
                 let open = Panel { what, monitor: 0, from: place(&free, i) };
                 let now = arrange(&st, &sh, &mut ctx, Some(&open), None);
                 let (a, b) = (place_of(&st, &sh, ctx, &Panel { from: layout::anchored(&open.what, open.from, &now), ..open.clone() }, None), place(&now, Island::Pill));
@@ -1795,9 +1807,12 @@ mod tests {
             (st.cfg.bar.floating_panels, st.cfg.bar.edge) = (floating && !edge.upright(), edge);
             for at in [StartAt::Capsule, StartAt::Middle, StartAt::Button] {
                 st.cfg.search.start_at = at;
-                assert_eq!(floats(&st, &What::Start), edge.upright() || at != StartAt::Capsule);
+                assert!(floats(&st, &What::Start));
+                assert_eq!(centred(&st, &What::Start), at == StartAt::Middle);
+                assert_eq!(panel_owner(&What::Start), Some(Island::Start));
                 st.start_from_logo = true;
-                assert_eq!(grows_from(&st, &What::Start), (!edge.upright()).then_some(Island::Apps));
+                assert_eq!(grows_from(&st, &What::Start), None);
+                assert_eq!(st.start_at(), StartAt::Capsule);
                 assert!(!centred(&st, &What::Start));
                 st.start_from_logo = false;
                 assert_eq!(floats(&st, &What::Home), floating, "the others do not care");
