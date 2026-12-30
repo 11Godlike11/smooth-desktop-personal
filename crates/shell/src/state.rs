@@ -777,6 +777,8 @@ pub struct State {
     /// The network that is forgotten if somebody says yes.
     pub wifi_forget: Option<String>,
     pub switch: Vec<isize>,
+    /// Persistent Win+Tab overview, independent of the Alt key and of the Alt+Tab preference.
+    pub overview: bool,
     /// The window under the pointer in the switcher.
     pub pointed: Option<isize>,
     pub monitor: isize,
@@ -965,6 +967,7 @@ impl State {
             wifi_open: None,
             wifi_forget: None,
             switch: vec![],
+            overview: false,
             pointed: None,
             monitor: 0,
             main: 0,

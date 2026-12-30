@@ -4,7 +4,9 @@
 
 - 首次安装请下载 win64.zip 并完整解压。使用 1.0.5-personal.1 的用户需要先退出旧版和内置工具，再手动升级一次。自用版设置沿用原目录。
 - 新增自用版自动更新，默认开启。每六小时检查 GitHub 正式版，下载后校验大小、SHA-256 和版本，电脑空闲两分钟后安装。可在“设置 → 关于”管理更新。新版本启动失败时会尝试回退。
-- 保留 Smooth 0.7.1 的桌面栏和 Smooth Desktop 1.0.5 的 WinRust 集成。由自用版接管主副屏任务栏，保留 Explorer、Win+Tab 和虚拟桌面。
+- 接管任务栏后，Win+Tab、当前桌面圆点和任务视图菜单统一打开 Smooth 的窗口预览与虚拟桌面栏。松键后继续显示。Win+Ctrl+D、Win+Ctrl+方向键和 Win+Ctrl+F4 仍操作 Windows 虚拟桌面。
+- 针对任务视图关闭后左下角原生 Windows 徽标重新出现的问题，新增开始按钮与 XAML 区域的单独遮罩，桌面切换后复查，退出时按原状态恢复。
+- 保留 Smooth 0.7.1 的桌面栏和 Smooth Desktop 1.0.5 的 WinRust 集成。
 - 新增双上游同步工具和 Windows 构建检查。小改动累积后再发版。压缩包附带 Restore-Windows.cmd 以恢复原生任务栏。
 
 # Smooth Desktop Personal 1.0.5-personal.1

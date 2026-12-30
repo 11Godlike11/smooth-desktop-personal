@@ -104,7 +104,7 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
     match &p.what {
         What::Settings(_) => layout::aside(ctx, s, st.settings_at).0,
         What::Find => layout::upper(ctx, s),
-        What::Switcher if st.cfg.switcher.place == SwitcherAt::Bar => {
+        What::Switcher if !st.overview && st.cfg.switcher.place == SwitcherAt::Bar => {
             let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
             let middle = Seat { at: edge.turn(screen).0 / 2.0, ..Default::default() };
             layout::above(st, ctx, edge.place(screen, middle), s, 10.0)
@@ -740,7 +740,7 @@ impl Overlay {
         let floating =
             |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet).map(|p| Panel { from: layout::anchored(&p.what, p.from, &places), ..p });
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
-        let at_bar = st.cfg.switcher.place == SwitcherAt::Bar && panel.as_ref().is_some_and(|p| p.what == What::Switcher);
+        let at_bar = !st.overview && st.cfg.switcher.place == SwitcherAt::Bar && panel.as_ref().is_some_and(|p| p.what == What::Switcher);
         let rect_of = |p: &Panel| place_of(st, &sh, cx.ctx, p, apps);
         // Start itself stays in the bar or the popover. Its folder gets the sheet above it.
         let mut sheet = floating(&panel, true);
@@ -849,12 +849,12 @@ impl Overlay {
                     };
                     // Alt+Tab has waited already, and somebody is waiting for it.
                     let time = match p.what {
-                        What::Switcher => motion.popover().mul_f32(0.4),
+                        What::Switcher if !st.overview => motion.popover().mul_f32(0.4),
                         What::Find => motion.popover().mul_f32(0.6),
                         _ => motion.popover(),
                     };
                     note(s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time));
-                    if let Some(spring) = motion.panel().filter(|_| p.what == What::Find) {
+                    if let Some(spring) = motion.panel().filter(|_| p.what == What::Find || p.what == What::Switcher && st.overview) {
                         let full = s.glass.target();
                         note(s.glass.move_to(narrow(full, 0.5), None));
                         note(s.glass.move_to(full, Some(smooth_motion::Spring::new(spring.omega, 1.0))));

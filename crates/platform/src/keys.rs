@@ -26,6 +26,8 @@ pub enum Key {
     Files,
     Tasks,
     Find,
+    /// Win+Tab toggles a persistent overview. Releasing Win does not accept a window.
+    TaskView,
     /// Win+V: what was copied.
     Clips,
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
@@ -64,11 +66,12 @@ pub static NOTES: AtomicBool = AtomicBool::new(false);
 pub static FILES: AtomicBool = AtomicBool::new(false);
 pub static TASKS: AtomicBool = AtomicBool::new(false);
 pub static FIND: AtomicBool = AtomicBool::new(false);
+pub static TASK_VIEW: AtomicBool = AtomicBool::new(false);
 /// Whether anybody wants to know of `Key::Language`: 1 for another language, 2 also for another way to write the same one.
 pub static LANGUAGE: AtomicU8 = AtomicU8::new(0);
 /// Whether anybody wants to know of `Key::Lock`.
 pub static LOCKS: AtomicBool = AtomicBool::new(false);
-/// Set by the shell while the window switcher is open.
+/// Only the transient Alt+Tab switcher takes keys here. Task view receives ordinary window input.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
@@ -156,6 +159,7 @@ struct On {
     files: bool,
     tasks: bool,
     find: bool,
+    task_view: bool,
     switching: bool,
     /// This is the key above Tab, and Alt with it is ours. What it types depends on the keyboard.
     above_tab: bool,
@@ -315,6 +319,10 @@ impl Machine {
                 return Verdict { swallow: true, mask: false, key: (down && !(was && k == Key::Mute)).then_some(k) };
             }
         }
+        // Releasing Win before Tab must not turn a repeat into a focus traversal in the new view.
+        if v == VK_TAB && down && was && !self.alt && self.eaten[VK_TAB.0 as usize] && on.task_view {
+            return Verdict { swallow: true, ..Verdict::default() };
+        }
         if v == VK_TAB && self.alt && !self.win && on.alt_tab {
             self.alt_left |= on.locked;
             if self.alt_left {
@@ -364,6 +372,7 @@ impl Machine {
             }
             if !self.alt && !ctrl {
                 let k = match vk {
+                    0x09 if on.task_view && !self.shift => Some(Key::TaskView),
                     0x45 if on.files && !self.shift => Some(Key::Files),
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
                     _ if !on.win => None,
@@ -541,6 +550,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     files: FILES.load(Relaxed),
                     tasks: TASKS.load(Relaxed),
                     find: FIND.load(Relaxed),
+                    task_view: TASK_VIEW.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // By its place on the keyboard.
                     above_tab: k.scanCode == 0x29 && !k.flags.contains(LLKHF_EXTENDED) && SAME_APP.load(Relaxed),
@@ -568,7 +578,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 let probe = STATE.with_borrow_mut(|(m, post)| {
                     m.agree(vk, h, k.time);
-                    if on.switching && !m.alt && !h.alt {
+                    // Let Win+Tab replace a stale switcher without first selecting its highlighted window.
+                    let pending_view = on.task_view && down && (matches!(v, VK_LWIN | VK_RWIN) || m.win && v == VK_TAB);
+                    if on.switching && !m.alt && !h.alt && !pending_view {
                         // Alt was released where we could not see it.
                         SWITCHING.store(false, Relaxed);
                         if let Some(p) = post.as_ref() {
@@ -592,8 +604,10 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 if let Some(key) = v.key {
                     // Before the shell gets to it, so the next key already goes to the switcher.
-                    if matches!(key, Key::Switch(_) | Key::SwitchApp(_)) {
-                        SWITCHING.store(true, Relaxed);
+                    match key {
+                        Key::Switch(_) | Key::SwitchApp(_) => SWITCHING.store(true, Relaxed),
+                        Key::TaskView => SWITCHING.store(false, Relaxed),
+                        _ => {}
                     }
                     STATE.with_borrow(|(_, post)| {
                         if let Some(p) = post {
@@ -662,6 +676,7 @@ mod tests {
         files: false,
         tasks: false,
         find: false,
+        task_view: false,
         switching: false,
         above_tab: false,
         deaf: false,
@@ -676,14 +691,17 @@ mod tests {
     const TAB: u16 = VK_TAB.0;
 
     #[test]
-    fn task_view_and_virtual_desktop_shortcuts_reach_explorer_unchanged() {
+    fn smooth_task_view_never_steals_virtual_desktop_shortcuts() {
         for win in [LWIN, VK_RWIN.0] {
-            for on in [&DESKTOP, &On { their_start: true, ..DESKTOP }, &On { win: false, ..DESKTOP }] {
-                for k in [TAB, VK_D.0, VK_SPACE.0] {
+            for on in [&DESKTOP, &On { task_view: true, ..DESKTOP }, &On { task_view: true, switching: true, ..DESKTOP }, &On { their_start: true, ..DESKTOP }, &On { win: false, ..DESKTOP }] {
+                if !on.task_view {
+                    assert!(run(&mut Machine::default(), on, &chord(&[win, TAB])).iter().all(|v| *v == Verdict::default()));
+                }
+                for k in [VK_D.0, VK_SPACE.0] {
                     assert!(run(&mut Machine::default(), on, &chord(&[win, k])).iter().all(|v| *v == Verdict::default()));
                 }
                 for ctrl in [VK_LCONTROL.0, VK_RCONTROL.0] {
-                    for key in [VK_D.0, VK_F4.0, VK_LEFT.0, VK_RIGHT.0] {
+                    for key in [VK_D.0, VK_F4.0, VK_LEFT.0, VK_RIGHT.0, TAB] {
                         for k in [[win, ctrl, key], [ctrl, win, key]] {
                             assert!(run(&mut Machine::default(), on, &chord(&k)).iter().all(|v| *v == Verdict::default()), "{k:?}");
                         }
@@ -691,6 +709,34 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn win_tab_toggles_once_even_if_win_is_released_first() {
+        for win in [LWIN, VK_RWIN.0] {
+            let view = On { task_view: true, ..DESKTOP };
+            for on in [&view, &On { switching: true, ..view }, &On { win: false, their_start: true, ..view }] {
+                let mut m = Machine::default();
+                let v = run(&mut m, on, &[(win, true), (TAB, true), (TAB, true), (win, false), (TAB, true), (TAB, false)]);
+                assert_eq!(v.iter().filter_map(|v| v.key).collect::<Vec<_>>(), [Key::TaskView]);
+                assert!(v[1].mask && v[3].mask);
+                assert!([1, 2, 4, 5].iter().all(|&i| v[i].swallow));
+                for key in [TAB, VK_RETURN.0, VK_LEFT.0, VK_ESCAPE.0, VK_A.0] {
+                    assert!(run(&mut m, on, &chord(&[key])).iter().all(|v| *v == Verdict::default()));
+                }
+                let v = run(&mut m, on, &chord(&[win, TAB]));
+                assert_eq!(v.iter().filter_map(|v| v.key).collect::<Vec<_>>(), [Key::TaskView]);
+                assert!(v[1].swallow && v[2].swallow && v[3].mask);
+            }
+        }
+    }
+    #[test]
+    fn task_view_does_not_replace_alt_tab_or_shift_win_tab() {
+        let on = On { task_view: true, switching: true, ..DESKTOP };
+        let v = run(&mut Machine::default(), &on, &chord(&[ALT, TAB]));
+        assert_eq!(v.iter().filter_map(|v| v.key).collect::<Vec<_>>(), [Key::Switch(false), Key::SwitchDone]);
+        assert!(run(&mut Machine::default(), &on, &chord(&[LWIN, VK_LSHIFT.0, TAB])).iter().all(|v| *v == Verdict::default()));
+        let native = On { switching: false, alt_tab: false, ..on };
+        assert!(run(&mut Machine::default(), &native, &chord(&[ALT, TAB])).iter().all(|v| *v == Verdict::default()));
     }
     #[test]
     fn optional_desktop_keys_fire_once_and_leave_both_start_menus_closed() {

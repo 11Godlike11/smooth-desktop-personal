@@ -850,7 +850,7 @@ impl App {
             self.cancel(Tick::Line);
         }
         self.sings = sings;
-        if self.st.cfg.bar.zone(Island::Desktops).is_none() && self.st.cfg.bar.scrolling != Scrolling::Desktops {
+        if !self.st.cfg.general.replace_taskbar && !self.st.overview && self.st.cfg.bar.zone(Island::Desktops).is_none() && self.st.cfg.bar.scrolling != Scrolling::Desktops {
             self.to.desks = None;
         } else if self.to.desks.is_none() {
             self.to.desks = os::desks::watch(self.link.post(Msg::Desks));
@@ -1219,7 +1219,7 @@ impl App {
                 // Clicking anywhere else closes what is open. If it is on another screen, the keyboard has only gone there.
                 let here = |p: &Option<Panel>| p.as_ref().is_some_and(|p| self.screen(p.monitor).is_none_or(|s| s.input == h));
                 // What is in the middle of the screen is a window of its own, and stays next to the others.
-                if !on && !self.soft && here(&self.shown.panel) && !self.panel().is_some_and(stays_open) {
+                if !on && !self.soft && here(&self.shown.panel) && (self.st.overview || !self.panel().is_some_and(stays_open)) {
                     self.close(false);
                 } else if !on {
                     if here(&self.shown.menu) {
@@ -1689,8 +1689,14 @@ impl App {
             Msg::Keyboard(now) if self.to.keyboard.is_some() => self.typed_with(now),
             Msg::Keyboard(_) => {}
             Msg::Desks(d) => {
+                let moved = self.st.desks.all.get(self.st.desks.shown).is_some_and(|old| !old.id.is_empty() && d.all.get(d.shown).is_some_and(|new| old.id != new.id));
                 self.st.desks = d;
-                self.dirty |= topic::APPS;
+                self.dirty |= topic::APPS | topic::VIEW;
+                if moved && self.st.overview {
+                    // A global Win+Ctrl shortcut switched the underlying desktop.
+                    self.close(false);
+                }
+                self.check_taskbar_after_view();
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
@@ -2283,6 +2289,8 @@ impl App {
         keys::THEIR_START.store(self.st.cfg.search.windows_start, Relaxed);
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
+        let overview = !self.run.trial && g.replace_taskbar;
+        keys::TASK_VIEW.store(overview, Relaxed);
         keys::SAME_APP.store(alt_tab && self.st.cfg.switcher.same_app, Relaxed);
         keys::VOLUME.store(on && g.media_keys, Relaxed);
         // The list of Windows does the job when ours has nothing to show.
@@ -2296,7 +2304,7 @@ impl App {
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks || g.find_key || tools.take_files() || tools.take_tasks()) {
+        if overview || win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks || g.find_key || tools.take_files() || tools.take_tasks()) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -2708,11 +2716,21 @@ impl App {
         self.screens.iter().find(|s| s.m.id == id)
     }
 
+    /// Explorer may redraw the taskbar, including its Start button, after the desktop transition.
+    pub fn check_taskbar_after_view(&mut self) {
+        if !self.run.trial && self.st.cfg.general.replace_taskbar {
+            taskbar::cover();
+            self.after(Tick::Cover, 300);
+        }
+    }
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
             self.let_go();
+        }
+        if what != What::Switcher && self.panel() == Some(&What::Switcher) {
+            self.clear_switch();
         }
         if what != What::Start {
             self.st.start_folder = None;
@@ -2771,7 +2789,7 @@ impl App {
         self.dirty |= topic::VIEW;
         // A game can keep recentering the pointer until it loses foreground focus.
         let switcher = what == What::Switcher;
-        if !self.run.hands_off && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
+        if !self.run.hands_off && (!switcher || self.st.overview || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 let front = wins::foreground();
                 if front != h {

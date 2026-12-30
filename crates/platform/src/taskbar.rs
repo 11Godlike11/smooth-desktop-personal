@@ -48,6 +48,54 @@ pub fn main_bar() -> isize {
     explorer_bars().first().map_or(0, |h| h.0 as isize)
 }
 
+fn bar_class(name: &str) -> bool {
+    matches!(name, "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+}
+
+// Some shells have a Start HWND. Others draw it as part of the XAML taskbar. A
+// composition bridge in a folder window or a separate Start menu must be left alone.
+fn part_bar(h: HWND, name: &str) -> Option<HWND> {
+    let button = matches!(name, "Start" | "StartButton" | "Button");
+    if !button && !matches!(name, "Windows.UI.Composition.DesktopWindowContentBridge" | "Windows.UI.Input.InputSite.WindowClass") {
+        return None;
+    }
+    unsafe {
+        let root = GetAncestor(h, GA_ROOT);
+        // A standalone Start button must be owned by this taskbar. Never guess by
+        // title, screen position or the fact that a window belongs to Explorer.
+        let bar = if root == h && button { GetWindow(h, GW_OWNER).ok()? } else { root };
+        if bar == h || bar.is_invalid() || (name == "Button" && GetParent(h).ok() != Some(bar)) {
+            return None;
+        }
+        let pid = crate::wins::pid(bar);
+        (pid != 0 && pid == crate::wins::pid(h)).then_some(bar)
+    }
+}
+
+/// Only called for a taskbar whose Explorer executable has been verified.
+fn parts(bar: HWND) -> Vec<HWND> {
+    unsafe extern "system" fn collect(h: HWND, p: LPARAM) -> BOOL {
+        let out = unsafe { &mut *(p.0 as *mut Vec<HWND>) };
+        out.push(h);
+        TRUE
+    }
+    let mut out = Vec::new();
+    unsafe {
+        let _ = EnumChildWindows(Some(bar), Some(collect), LPARAM(&mut out as *mut Vec<HWND> as isize));
+        for class in [w!("Start"), w!("StartButton"), w!("Button")] {
+            let mut after = None;
+            while let Ok(h) = FindWindowExW(None, after, class, None) {
+                if GetWindow(h, GW_OWNER).ok() == Some(bar) {
+                    out.push(h);
+                }
+                after = Some(h);
+            }
+        }
+    }
+    out.retain(|&h| part_bar(h, &crate::wins::class(h)) == Some(bar));
+    out
+}
+
 // Commands of Explorer's taskbar. Microsoft does not document the numbers. The official ways look for the first taskbar and may find
 // ours, or end in a message that no program can open this.
 const RUN: usize = 401;
@@ -176,6 +224,7 @@ const KEY: PCWSTR = w!("SmoothDesktop.Personal.ColorKey");
 const WAS_PLAIN: isize = 1;
 const WAS_LAYERED: isize = 2;
 const CLIP: PCWSTR = w!("SmoothDesktop.Personal.Clip");
+const HIDDEN_PART: PCWSTR = w!("SmoothDesktop.Personal.HiddenPart");
 const NO_REGION: isize = 1;
 const HAD_RECT: isize = 2;
 const BOUNDS: [PCWSTR; 4] = [w!("SmoothDesktop.Personal.L"), w!("SmoothDesktop.Personal.T"), w!("SmoothDesktop.Personal.R"), w!("SmoothDesktop.Personal.B")];
@@ -303,12 +352,60 @@ fn clear(h: HWND) {
 fn is_clear(h: HWND) -> bool {
     alpha(h) == Some(0)
 }
+
+// IsWindowVisible also tests all parents, including the bar we may just have
+// hidden. Read the control's own visibility so we can restore exactly that.
+fn part_visible(h: HWND) -> bool {
+    unsafe { GetWindowLongW(h, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0 }
+}
+
+fn part_exposed(h: HWND) -> bool {
+    part_visible(h) || (prop(h, CLIP) != 0 && region(h).0 != NULLREGION)
+}
+
+fn show_part(h: HWND, show: bool) -> bool {
+    // Change only visibility. Preserve the order of the XAML bridge and its input site.
+    let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
+    let how = if show { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
+    unsafe { SetWindowPos(h, None, 0, 0, 0, 0, flags | how) }.is_ok()
+}
+
+fn mask_part(h: HWND) {
+    let visible = part_visible(h);
+    // Keep Explorer's top-level window alive. Hide only its rendering surfaces,
+    // without changing XAML's layering mode or taking ownership of an already
+    // hidden control. The independently clipped region covers an asynchronous SHOW.
+    if prop(h, HIDDEN_PART) == 0 && (!visible || !remember(h, HIDDEN_PART, 1)) {
+        return;
+    }
+    if visible {
+        show_part(h, false);
+    }
+    clip(h);
+}
+
+fn restore_part(h: HWND) -> bool {
+    if prop(h, HIDDEN_PART) == 0 {
+        return true;
+    }
+    let restored = unclip(h);
+    // Always queue SHOW after HIDE, even if the other thread hasn't processed HIDE yet.
+    if !show_part(h, true) || !restored {
+        return false;
+    }
+    forget(h, HIDDEN_PART);
+    true
+}
+
 /// Every taskbar that can be seen goes: at once, and see-through as soon as Explorer has answered. One that cannot be made so stays hidden.
 fn clear_all() {
     for h in explorer_bars() {
         cover_one(h);
         clip(h);
         clear(h);
+        for part in parts(h) {
+            mask_part(part);
+        }
         if (is_clear(h) || region(h).0 == NULLREGION) && !unsafe { IsWindowVisible(h) }.as_bool() {
             let _ = unsafe { ShowWindowAsync(h, SW_SHOWNA) };
         }
@@ -363,42 +460,61 @@ fn solid(h: HWND) -> bool {
 static RETURNED: AtomicBool = AtomicBool::new(true);
 static REPAIR_PENDING: AtomicBool = AtomicBool::new(false);
 
-// A taskbar sliding out can move without raising EVENT_OBJECT_SHOW. Observe the actual Explorer bar
-// threads, not every mouse movement on the desktop. Out-of-context callbacks run on the UI thread
-// that registered them. Its message pump must never wait for SetWindowRgn or Explorer's layout calls.
+// Observe movement on the actual taskbar threads. SHOW and UNCLOAKED also need to
+// catch a new XAML thread, so listen for those two events across its Explorer PID.
+// The UI thread that registered these hooks must never wait for Explorer's layout.
+type Watch = (u32, u32, u32, u32);
 thread_local! {
-    static WATCHES: RefCell<Vec<(u32, HWINEVENTHOOK)>> = const { RefCell::new(Vec::new()) };
+    static WATCHES: RefCell<Vec<(Watch, HWINEVENTHOOK)>> = const { RefCell::new(Vec::new()) };
 }
-unsafe extern "system" fn moved(_: HWINEVENTHOOK, _: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
+unsafe extern "system" fn moved(_: HWINEVENTHOOK, event: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
     if obj != OBJID_WINDOW.0 || child != 0 || h.is_invalid() || RETURNED.load(SeqCst) {
         return;
     }
-    if matches!(crate::wins::class(h).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") && cover_one(h) {
+    let class = crate::wins::class(h);
+    let reveal = matches!(event, EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED);
+    let check = if bar_class(&class) {
+        cover_one(h) || reveal
+    } else if matches!(class.as_str(), "MultitaskingViewFrame" | "XamlExplorerHostIslandWindow") {
+        reveal
+    } else {
+        part_bar(h, &class).is_some_and(|bar| bar_class(&crate::wins::class(bar))) && part_exposed(h)
+    };
+    if check {
         repair();
     }
 }
 fn watch(on: bool) {
-    let mut threads = Vec::new();
+    let mut wanted = Vec::new();
     if on {
-        for h in explorer_bars() {
-            let id = unsafe { GetWindowThreadProcessId(h, None) };
-            if id != 0 && !threads.contains(&id) {
-                threads.push(id);
+        for bar in explorer_bars() {
+            let pid = crate::wins::pid(bar);
+            if pid == 0 {
+                continue;
+            }
+            for event in [EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED] {
+                wanted.push((pid, 0, event, event));
+            }
+            for h in std::iter::once(bar).chain(parts(bar)) {
+                let id = unsafe { GetWindowThreadProcessId(h, None) };
+                if id != 0 {
+                    wanted.push((pid, id, EVENT_OBJECT_STATECHANGE, EVENT_OBJECT_LOCATIONCHANGE));
+                }
             }
         }
     }
     WATCHES.with_borrow_mut(|hooks| unsafe {
         hooks.retain(|(id, hook)| {
-            if threads.contains(id) {
+            if wanted.contains(id) {
                 true
             } else {
                 let _ = UnhookWinEvent(*hook);
                 false
             }
         });
-        for id in threads {
+        for id @ (pid, tid, first, last) in wanted {
             if !hooks.iter().any(|(known, _)| *known == id) {
-                let hook = SetWinEventHook(EVENT_OBJECT_STATECHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(moved), 0, id, WINEVENT_OUTOFCONTEXT);
+                let hook = SetWinEventHook(first, last, None, Some(moved), pid, tid, WINEVENT_OUTOFCONTEXT);
                 if !hook.is_invalid() {
                     hooks.push((id, hook));
                 }
@@ -409,10 +525,12 @@ fn watch(on: bool) {
 fn repair() {
     if !REPAIR_PENDING.swap(true, SeqCst) {
         ask(|| {
+            // A new child can be shown while an earlier pass is still waiting
+            // for Explorer. Coalesce queued requests without losing that reveal.
+            REPAIR_PENDING.store(false, SeqCst);
             if !RETURNED.load(SeqCst) && hidden() {
                 clear_all();
             }
-            REPAIR_PENDING.store(false, SeqCst);
         });
     }
 }
@@ -442,7 +560,7 @@ pub fn cover() {
     if RETURNED.load(SeqCst) || !hidden() {
         return;
     }
-    if explorer_bars().into_iter().filter(|h| cover_one(*h)).count() > 0 {
+    if explorer_bars().into_iter().filter(|h| cover_one(*h) || parts(*h).into_iter().any(part_exposed)).count() > 0 {
         repair();
     }
 }
@@ -493,6 +611,9 @@ pub fn restore() {
     show();
     let mut restored = true;
     for &h in &bars {
+        for part in parts(h) {
+            restored &= restore_part(part);
+        }
         // Unclip even when a layer could not be restored. Keep the recovery note for the guard to retry.
         restored &= solid(h);
         restored &= unclip(h);
@@ -696,6 +817,54 @@ mod tests {
         }
     }
     // Use disposable windows. None of these tests touches a user's taskbar.
+    #[test]
+    fn edge_guard_finds_an_independent_start_surface_and_preserves_hidden_controls() {
+        unsafe {
+            let root = || CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), None, WS_POPUP, 0, 0, 400, 50, None, None, None, None).unwrap();
+            let child = |h, class, style| CreateWindowExW(WINDOW_EX_STYLE::default(), class, None, WS_CHILD | style, 0, 0, 40, 40, Some(h), None, None, None).unwrap();
+            let (bar, folder) = (root(), root());
+            let start = child(bar, w!("Button"), WS_VISIBLE);
+            let hidden = child(bar, w!("Button"), WINDOW_STYLE::default());
+            let other = child(bar, w!("STATIC"), WS_VISIBLE);
+            let nested = child(other, w!("Button"), WS_VISIBLE);
+            let outside = child(folder, w!("Button"), WS_VISIBLE);
+            let targets = parts(bar);
+            assert!(targets.contains(&start) && targets.contains(&hidden));
+            assert!([other, nested, outside].iter().all(|h| !targets.contains(h)));
+            assert_eq!(part_bar(nested, "Windows.UI.Composition.DesktopWindowContentBridge"), Some(bar));
+            assert_eq!(part_bar(nested, "Windows.UI.Input.InputSite.WindowClass"), Some(bar));
+            assert_eq!(part_bar(nested, "Windows.UI.Core.CoreWindow"), None);
+            // The outer bar is hidden. The child still has its own WS_VISIBLE bit.
+            assert!(!IsWindowVisible(start).as_bool() && part_visible(start));
+            for h in targets {
+                mask_part(h);
+            }
+            assert_eq!(prop(start, HIDDEN_PART), 1);
+            assert_eq!(region(start).0, NULLREGION);
+            assert!(!part_visible(start));
+            assert_eq!(prop(hidden, HIDDEN_PART), 0);
+            assert_eq!(region(hidden).0, RGN_ERROR);
+            // A transition discarded just the child clip, with no change to the host.
+            assert_ne!(SetWindowRgn(start, None, true), 0);
+            assert!(part_exposed(start));
+            mask_part(start);
+            assert_eq!(region(start).0, NULLREGION);
+            // A second transition explicitly shows the control without moving the parent.
+            let _ = ShowWindow(start, SW_SHOWNA);
+            assert!(part_exposed(start));
+            mask_part(start);
+            assert!(!part_visible(start));
+            for h in parts(bar) {
+                assert!(restore_part(h) && restore_part(h));
+            }
+            assert!(part_visible(start) && !part_visible(hidden));
+            assert_eq!(region(start).0, RGN_ERROR);
+            assert_eq!(prop(start, HIDDEN_PART), 0);
+            DestroyWindow(folder).unwrap();
+            DestroyWindow(bar).unwrap();
+        }
+    }
+
     #[test]
     fn edge_guard_survives_a_reveal_and_restores_the_original_window() {
         unsafe {

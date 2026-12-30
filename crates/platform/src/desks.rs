@@ -8,7 +8,7 @@ use windows::core::HSTRING;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_EVENT, WAIT_OBJECT_0};
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects, INFINITE};
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_D, VK_F4, VK_LCONTROL, VK_LEFT, VK_LWIN, VK_RIGHT, VK_TAB};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_D, VK_F4, VK_LCONTROL, VK_LEFT, VK_LWIN, VK_RIGHT};
 
 const PLACE: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops";
 
@@ -126,9 +126,6 @@ pub fn add() -> bool {
 /// Close the one that is shown. Its windows move to the one next to it.
 pub fn close() -> bool {
     shortcut(&[VK_LCONTROL, VK_LWIN], VK_F4)
-}
-pub fn task_view() -> bool {
-    shortcut(&[VK_LWIN], VK_TAB)
 }
 
 #[cfg(test)]

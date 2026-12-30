@@ -20,9 +20,10 @@ OWNERS = {"smooth": {"compose", "core", "motion", "platform", "shapes", "shell"}
 # Explicit review even when Git could merge cleanly.
 SENSITIVE = {
     "core/src/config.rs", "core/src/lib.rs", "core/src/release.rs", "core/src/stats.rs",
-    "platform/src/keys.rs", "platform/src/taskbar.rs", "platform/src/util.rs", "platform/src/vault.rs",
+    "platform/src/desks.rs", "platform/src/keys.rs", "platform/src/taskbar.rs", "platform/src/util.rs", "platform/src/vault.rs",
     "shell/src/acts.rs", "shell/src/app.rs", "shell/src/guard.rs", "shell/src/input.rs",
     "shell/src/install.rs", "shell/src/main.rs", "shell/src/parts.rs", "shell/src/update.rs",
+    "shell/src/state.rs", "shell/src/overlay.rs", "shell/src/views/switcher.rs", "shell/src/views/mod.rs",
     "shell/src/views/settings.rs", "shell/src/win.rs", "common/src/proc.rs", "common/src/lib.rs",
     "tasks/src/lib.rs", "files/src/lib.rs",
 }

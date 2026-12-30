@@ -284,11 +284,11 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
-            Act::Desktop(n) if n == self.st.desks.shown => self.at_desks(desks::task_view),
+            Act::Desktop(n) if n == self.st.desks.shown => self.task_view(at.monitor),
             Act::Desktop(n) => self.next_desk(n as isize - self.st.desks.shown as isize),
             Act::NewDesktop => self.at_desks(desks::add),
             Act::CloseDesktop => self.at_desks(desks::close),
-            Act::TaskView => self.at_desks(desks::task_view),
+            Act::TaskView => self.task_view(at.monitor),
             Act::EmptyRecycleBin => {
                 self.expect();
                 self.close(false);

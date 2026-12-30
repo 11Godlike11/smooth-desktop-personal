@@ -35,6 +35,9 @@ jobs:
           fetch-depth: 0
       - name: Test release selection and ZIP layout
         run: python -B qa/test_windows_ci.py
+      - name: Check the taskbar diagnostic under Windows PowerShell
+        shell: powershell
+        run: ./qa/TaskbarCheck.ps1 -CheckOnly
       - name: Check the version and release request
         id: request
         env:

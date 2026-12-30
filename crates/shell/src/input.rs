@@ -1264,6 +1264,7 @@ impl App {
             What::Start if self.st.start_folder.is_some() => None,
             What::Start | What::Find => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Switcher if self.st.overview => Some(Field::Filter),
             What::Settings(_) => Some(Field::Find),
             _ => None,
         }
@@ -1443,6 +1444,18 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
+        // The overview owns focus. Let ordinary typing use the edit/IME path and Tab reach desktop controls.
+        if self.st.overview
+            && !menu
+            && self.focus.is_none()
+            && !ctrl
+            && !win::held(VK_MENU)
+            && matches!(k, VK_ESCAPE | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_RETURN | VK_DELETE | VIRTUAL_KEY(0x31..=0x39))
+            && (!matches!(k, VIRTUAL_KEY(0x31..=0x39)) || self.st.draft(Field::Filter).is_empty())
+        {
+            self.key_used = true;
+            return self.switch_key(k);
+        }
         let letters = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Letters));
         let searching = matches!(self.panel(), Some(What::Start | What::Find)) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
@@ -1792,6 +1805,7 @@ impl App {
         match k {
             Key::Language => self.look_at_keyboard(),
             Key::Win => toggle(self, What::Start, true),
+            Key::TaskView => self.task_view(self.here()),
             Key::System => {
                 let here = self.here();
                 if self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::System) && m.monitor == here) {
@@ -1853,6 +1867,10 @@ impl App {
             }
             Key::Lock(num, on) => self.hint(g::KEYBOARD, if num { "Num Lock" } else { "Caps Lock" }, if on { tr("On") } else { tr("Off") }),
             Key::Switch(back) | Key::SwitchApp(back) => {
+                if self.st.overview {
+                    // The hook has already started a fresh Alt session. Do not cancel it when closing Win+Tab.
+                    self.close(false);
+                }
                 // Not the list that is left while typing: nothing may match that.
                 if self.switch_all.is_empty() {
                     self.begin_switch(back, matches!(k, Key::SwitchApp(_)));
@@ -1896,6 +1914,24 @@ impl App {
         self.close(false);
         let tools = self.st.cfg.tools.clone();
         util::thread("open", move || crate::acts::launch(&tools, &program));
+    }
+    /// Keep a live view on screen until explicitly dismissed, including when this desktop is empty.
+    pub fn task_view(&mut self, monitor: isize) {
+        if self.st.overview {
+            self.close(true);
+            return;
+        }
+        self.check_taskbar_after_view();
+        self.end_switch(false);
+        self.windows();
+        let stacked: Vec<_> = self.st.wins.iter().map(|w| w.hwnd).filter(|h| !wins::elsewhere(*h)).collect();
+        self.switch_all = smooth_core::tasks::by_use(&stacked, &self.recent);
+        self.st.switch.clone_from(&self.switch_all);
+        self.st.selected = 0;
+        self.st.drafts.remove(&Field::Filter);
+        self.st.overview = true;
+        self.switch_on = monitor;
+        self.open(What::Switcher, Some(monitor), None);
     }
     /// Gather the windows to choose from. `same`: only those of the app in front.
     fn begin_switch(&mut self, back: bool, same: bool) {
@@ -1941,7 +1977,11 @@ impl App {
     }
     pub fn clear_switch(&mut self) {
         self.cancel(Tick::Switcher);
-        keys::SWITCHING.store(false, Relaxed);
+        if std::mem::take(&mut self.st.overview) {
+            self.check_taskbar_after_view();
+        } else {
+            keys::SWITCHING.store(false, Relaxed);
+        }
         self.st.switch.clear();
         self.st.pointed = None;
         self.switch_all.clear();
@@ -1966,7 +2006,7 @@ impl App {
         self.switch_all.retain(|x| *x != h);
         self.st.selected = smooth_core::tasks::leave(&mut self.st.switch, self.st.selected, h);
         self.dirty |= topic::VIEW;
-        if self.switch_all.is_empty() {
+        if self.switch_all.is_empty() && !self.st.overview {
             self.end_switch(true);
         }
     }

@@ -16,6 +16,10 @@ MARKER = Path("release/version.txt")
 STABLE = re.compile(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 TESTS = [
     "keys::tests::",
+    "win_tab_toggles_once_even_if_win_is_released_first",
+    "overview_leaves_the_desktop_strip_below_every_preview",
+    "desktop_controls_fit_and_keep_both_neighbours_in_reach",
+    "edge_guard_finds_an_independent_start_surface",
     "taskbar::tests::edge_guard",
     "taskbar::tests::the_guard_can_recover",
     "taskbar::tests::no_ownership",

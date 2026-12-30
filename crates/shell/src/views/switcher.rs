@@ -1,11 +1,14 @@
-//! Alt+Tab: live pictures of every window, numbered, filtered by typing.
+//! Alt+Tab and Win+Tab share live window pictures. The latter keeps a desktop strip even on an empty desktop.
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
-use smooth_core::rect;
+use smooth_core::{rect, Rect};
 
 const PAD: f32 = 16.0;
 const HEAD: f32 = 32.0;
+const FOOT: f32 = 62.0;
+const BUTTON: f32 = 38.0;
+const GAP: f32 = 6.0;
 
 /// Columns and tile size for `n` windows on this screen.
 fn grid(n: usize, ctx: Ctx) -> (usize, f32, f32) {
@@ -34,9 +37,98 @@ fn cell(i: usize, n: usize, cols: usize) -> (f32, f32) {
     ((i % cols) as f32 + free as f32 / 2.0, row as f32)
 }
 
+/// Make room for the controls before fitting the previews. In a densely packed grid the
+/// title can give way to the live picture, so even a short screen gets usable thumbnails.
+fn overview_grid(n: usize, ctx: Ctx, filter: f32) -> (usize, f32, f32) {
+    let n = n.max(1);
+    let width = (ctx.w * 0.9 - PAD * 2.0).max(1.0);
+    let height = (ctx.h * 0.84 - PAD * 2.0 - FOOT - filter).max(1.0);
+    let tile = |cols| {
+        let w = width / cols as f32;
+        let h = height / n.div_ceil(cols) as f32;
+        // Count the title in the tile's aspect ratio. Capping both dimensions keeps a lone
+        // window compact on a large monitor, with the same proportions as its neighbours.
+        let w = w.min(420.0).min(h * 1.48);
+        (cols, w, h.min(w / 1.6 + HEAD))
+    };
+    (1..=n).map(tile).max_by(|a, b| (a.1 * a.2).total_cmp(&(b.1 * b.2))).unwrap()
+}
+
+fn overview_size(n: usize, desks: usize, ctx: Ctx, filter: f32) -> (f32, f32) {
+    let (cols, w, h) = overview_grid(n, ctx, filter);
+    let grid_w = if n == 0 { 0.0 } else { cols as f32 * w };
+    let grid_h = if n == 0 { 122.0 } else { n.div_ceil(cols) as f32 * h };
+    let strip = (desks.min(7) as f32 * 134.0 + 186.0).max(408.0);
+    ((grid_w.max(strip) + 2.0 * PAD).min(ctx.w * 0.9), grid_h + 2.0 * PAD + FOOT + filter)
+}
+
+/// Keep the current desktop and its immediate neighbours in view, borrowing unused
+/// slots from the other end at either boundary. The controls never scroll out of sight.
+fn desk_strip(mut row: Rect, count: usize, shown: usize) -> (std::ops::Range<usize>, Rect, Rect, Option<Rect>) {
+    let actions = 12.0 + if count > 1 { BUTTON + GAP } else { 0.0 };
+    let neighbours = count.min(3) as f32 * (94.0 + GAP) - GAP;
+    let add_width = if row.w - actions >= neighbours + 138.0 { 138.0 } else { BUTTON };
+    let max_width = count.min(7) as f32 * (164.0 + GAP) - GAP + actions + add_width;
+    row = row.center(row.w.min(max_width), row.h);
+    let close = (count > 1).then(|| {
+        let r = row.cut_right(BUTTON);
+        row.cut_right(GAP);
+        r
+    });
+    let add = row.cut_right(add_width);
+    row.cut_right(12.0);
+    let slots = ((row.w + GAP) / (94.0 + GAP)).floor() as usize;
+    let visible = slots.clamp(3, 7).min(count);
+    let first = shown.saturating_sub(visible / 2).min(count - visible);
+    row.w = row.w.min(visible as f32 * (164.0 + GAP) - GAP).max(0.0);
+    (first..first + visible, row, add, close)
+}
+
+fn desktops(ui: &mut Ui, mut footer: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let d = &st.desks;
+    footer.cut_top(10.0);
+    ui.p.fill(footer.cut_top(1.0), 0.0, c.line);
+    let (visible, tabs, add, close) = desk_strip(footer.cut_bottom(BUTTON), d.all.len(), d.shown);
+    for (i, r) in visible.clone().zip(tabs.columns(visible.len(), GAP)) {
+        let on = i == d.shown;
+        let name = super::bar::desk_name(st, i);
+        if on {
+            ui.p.fill(r, 13.0, c.accent);
+        } else {
+            ui.plate(r, 13.0, c.card);
+        }
+        let label = if r.w < 72.0 { (i + 1).to_string() } else { name.clone() };
+        let ink = if on { c.on_accent } else { c.text };
+        let mut line = r.inset(7.0, 0.0);
+        if on && r.w > 108.0 {
+            line = line.center((ui.p.measure(&label, 13.0, 600) + 22.0).min(line.w), line.h);
+            ui.p.icon(g::CHECK, line.cut_left(16.0), 13.0, ink);
+            line.cut_left(6.0);
+        }
+        ui.center(&label, line, 13.0, if on { 600 } else { 400 }, ink);
+        let s = ui.spot(r, &name, 13.0, Act::Desktop(i));
+        s.role = Role::Radio(on);
+        s.tip = Some(name);
+    }
+    if add.w > BUTTON {
+        ui.button(add, Some(g::ADD), tr("New desktop"), Kind::Normal, Act::NewDesktop);
+    } else {
+        ui.plate(add, 13.0, c.track);
+        ui.icon_button(add, g::ADD, tr("New desktop"), Act::NewDesktop);
+    }
+    if let Some(r) = close {
+        let label = format!("{} · {}", tr("Close desktop"), super::bar::desk_name(st, d.shown));
+        ui.icon_button(r, g::CLOSE, &label, Act::CloseDesktop);
+    }
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let n = st.switch.len();
     let filter = if st.draft(Field::Filter).is_empty() { 0.0 } else { 40.0 };
+    if st.overview {
+        return overview_size(n, st.desks.all.len(), ctx, filter);
+    }
     if n == 0 {
         return (380.0, 130.0 + filter);
     }
@@ -47,23 +139,30 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
-    if !st.draft(Field::Filter).is_empty() {
+    let footer = st.overview.then(|| a.cut_bottom(FOOT));
+    let filtered = !st.draft(Field::Filter).is_empty();
+    if filtered {
         let mut f = a.cut_top(34.0);
         a.cut_top(6.0);
         ui.p.icon(g::SEARCH, f.cut_left(28.0), 14.0, c.dim);
         ui.edit(f, Field::Filter, "", 14.0);
     }
     if st.switch.is_empty() {
-        return ui.empty(a, g::WINDOW, tr("No windows"), if st.draft(Field::Filter).is_empty() { "" } else { tr("Nothing matches") });
+        ui.empty(a, g::WINDOW, tr("No windows"), if filtered { tr("Nothing matches") } else { "" });
+        if let Some(row) = footer {
+            desktops(ui, row);
+        }
+        return;
     }
-    let (cols, w, h) = grid(st.switch.len(), ui.ctx);
+    let (cols, w, h) = if st.overview { overview_grid(st.switch.len(), ui.ctx, if filtered { 40.0 } else { 0.0 }) } else { grid(st.switch.len(), ui.ctx) };
     let left = a.cx() - cols as f32 * w / 2.0;
     let mut close = None;
     for (i, hwnd) in st.switch.iter().enumerate() {
         let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
         let id = st.owner.get(hwnd).cloned().unwrap_or_default();
         let (x, y) = cell(i, st.switch.len(), cols);
-        let r = rect(left + x * w, a.y + y * h, w, h).inset(4.0, 4.0);
+        let gap = 4.0_f32.min(w.min(h) * 0.08);
+        let r = rect(left + x * w, a.y + y * h, w, h).inset(gap, gap);
         let on = i == st.selected;
         if on {
             ui.out.ring = Some((r, 16.0));
@@ -72,6 +171,15 @@ pub fn draw(ui: &mut Ui) {
         s.role = Role::Radio(on);
         // Where pointing does not choose, it still has to show what a click would hit.
         s.glow = st.cfg.switcher.by_click.then_some(16.0);
+        if st.overview && (r.w < 88.0 || r.h < 65.0) {
+            s.tip = Some(win.title.clone());
+            let shot = r.inset(gap, gap);
+            ui.plate(shot, 8.0, c.card);
+            let icon = shot.w.min(shot.h).min(24.0);
+            ui.picture(&IconRef::App(id), shot.center(icon, icon));
+            ui.out.thumbs.push((*hwnd, shot));
+            continue;
+        }
         let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
         ui.picture(&IconRef::App(id.clone()), t.cut_left(18.0).center(17.0, 17.0));
         t.cut_left(7.0);
@@ -85,7 +193,8 @@ pub fn draw(ui: &mut Ui) {
         ui.plate(shot, 11.0, c.card);
         if win.minimized {
             // The window manager keeps the last picture of it, which covers this. One that was never open has none.
-            ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
+            let icon = shot.w.min(shot.h).min(48.0);
+            ui.picture(&IconRef::App(id), shot.center(icon, icon));
         }
         ui.out.thumbs.push((*hwnd, shot));
     }
@@ -93,11 +202,59 @@ pub fn draw(ui: &mut Ui) {
     if let Some((r, label, hwnd)) = close {
         ui.icon_button(r, g::CLOSE, &label, Act::CloseWindow(hwnd));
     }
+    // Arrow navigation relies on the first N spots belonging to the N window previews.
+    if let Some(row) = footer {
+        desktops(ui, row);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn overview_leaves_the_desktop_strip_below_every_preview() {
+        for (w, h) in [(320.0, 640.0), (640.0, 320.0), (960.0, 540.0), (1080.0, 1920.0), (1920.0, 1080.0), (3840.0, 1080.0)] {
+            let ctx = Ctx { apps: 0, monitor: 0, w, h };
+            for n in [0, 1, 2, 5, 9, 25, 60, 130] {
+                for filter in [0.0, 40.0] {
+                    let (sw, sh) = overview_size(n, 12, ctx, filter);
+                    assert!(sw <= w * 0.9 + 0.01 && sh <= h * 0.84 + 0.01);
+                    let (cols, tw, th) = overview_grid(n, ctx, filter);
+                    assert!(tw > 0.0 && th > 0.0);
+                    if n == 0 {
+                        assert!(sh >= FOOT + 2.0 * PAD + filter + 78.0);
+                    }
+                    for i in 0..n {
+                        let (x, y) = cell(i, n, cols);
+                        assert!((x + 1.0) * tw <= sw - 2.0 * PAD + 0.01);
+                        assert!((y + 1.0) * th <= sh - 2.0 * PAD - filter - FOOT + 0.01);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn desktop_controls_fit_and_keep_both_neighbours_in_reach() {
+        for width in [256.0, 384.0, 482.0, 1024.0, 2400.0] {
+            let row = rect(16.0, 200.0, width, BUTTON);
+            for count in 1..=24 {
+                for shown in 0..count {
+                    let (visible, tabs, add, close) = desk_strip(row, count, shown);
+                    assert!(visible.contains(&shown) && visible.end <= count && visible.len() <= 7);
+                    assert!(visible.contains(&shown.saturating_sub(1)) && visible.contains(&(shown + 1).min(count - 1)));
+                    assert!(tabs.x >= row.x && tabs.right() + GAP <= add.x);
+                    assert!(tabs.columns(visible.len(), GAP).iter().all(|r| r.w >= BUTTON));
+                    assert!(add.w >= BUTTON && add.right() <= row.right());
+                    assert_eq!(close.is_some(), count > 1);
+                    if let Some(r) = close {
+                        assert!(r.x >= add.right() + GAP && r.right() <= row.right());
+                    }
+                }
+            }
+        }
+    }
+
     /// Draw the windows given as (window, app, minimized), and say which have a live picture.
     fn drawn(st: &mut State, windows: &[(isize, &str, bool)]) -> Vec<isize> {
         out(st, windows).thumbs.iter().map(|t| t.0).collect()
