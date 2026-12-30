@@ -495,6 +495,33 @@ mod tests {
         st.tasks = (0..12).map(|i| smooth_core::tasks::Task { id: i.to_string(), pinned: true, ..Default::default() }).collect();
     }
     #[test]
+    fn start_logo_keeps_its_end_of_the_same_capsule_after_a_move() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.search.start_at = smooth_core::config::StartAt::Middle;
+        st.start_from_logo = true;
+        let owner = crate::overlay::grows_from(&st, &What::Start).unwrap();
+        assert_eq!(owner, Island::Apps);
+        let apps = |places: Vec<(Island, Rect)>| places.into_iter().find(|p| p.0 == Island::Apps).unwrap().1;
+        for edge in [Edge::Bottom, Edge::Top] {
+            st.cfg.bar.edge = edge;
+            for zone in Bar::ZONES {
+                st.cfg.bar.put(Island::Apps, Some(zone));
+                for (left, rtl) in [(true, false), (false, false), (true, true), (false, true)] {
+                    st.cfg.bar.start_on_left = left;
+                    st.rtl = rtl;
+                    let before = apps(islands(&st, &sh, &mut ctx, None));
+                    let menu = apps(islands(&st, &sh, &mut ctx, Some((owner, (480.0, 560.0)))));
+                    let margin = st.cfg.bar.distance;
+                    let origin = if left != rtl { before.x } else { before.right() - menu.w };
+                    assert!((menu.x - origin.clamp(margin, ctx.w - margin - menu.w)).abs() < 1.0);
+                    assert_eq!((menu.w, menu.h), (480.0, 560.0));
+                    assert_eq!(apps(islands(&st, &sh, &mut ctx, None)), before);
+                }
+            }
+        }
+    }
+    #[test]
     fn islands_keep_to_their_ends_on_every_screen() {
         let sh = shared();
         for (w, h) in [(2560.0, 1440.0), (1920.0, 1080.0), (1366.0, 768.0), (1080.0, 1920.0), (960.0, 540.0), (720.0, 1280.0)] {

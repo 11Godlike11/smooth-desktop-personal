@@ -508,6 +508,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Note
         }
         "tip" => What::Tip("Visual Studio Code".into()),
+        "tip-ime" => What::Tip(st.keyboard.layout()?.name.clone()),
         "tip-status" => What::Tip(views::bar::status(st).join(" · ")),
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
@@ -789,12 +790,16 @@ fn agent(title: &str, phase: Phase) -> Agent {
     Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase, by: Maker::T3, within: vec![] }
 }
 
-fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
+fn shadow(p: &mut Painter, st: &State, r: Rect, radius: f32) {
     let shadow = if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 } * if st.pal.dark { 0.018 } else { 0.007 };
     for i in (1..=14).rev().filter(|_| shadow > 0.0) {
         let g = i as f32 * 1.6;
         p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(shadow));
     }
+}
+
+fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
+    shadow(p, st, r, radius);
     p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
     p.stroke(r, radius, if st.pal.edge.is_some() { 2.0 } else { 1.0 }, st.pal.rim.0);
 }
@@ -926,23 +931,41 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                     Edge::Top | Edge::Left => (0.0, 0.0),
                 };
                 let sunk = edge.inward(if whole { -layout::sink(st) } else { 0.0 });
+                let mut tip_from = None;
                 for (i, r) in &all {
                     let expanded = open.filter(|_| grown.is_some_and(|(owner, _)| owner == *i));
-                    let (dx, dy) = if expanded.is_some() { (0.0, 0.0) } else { sunk };
+                    let (dx, dy) = if expanded.is_some() && !st.cfg.bar.separate_capsules { (0.0, 0.0) } else { sunk };
                     let (r, what) = (r.offset(cut.0 + dx, cut.1 + dy), expanded.cloned().unwrap_or(What::Island(*i)));
                     let radius = views::radius(st, &what, (r.w, r.h));
-                    if !whole || edge.turn((r.w, r.h)).1 > views::bar::PILL_H {
-                        glass(p, st, r, radius);
-                    } else if st.cfg.bar.separate_capsules {
+                    let raised = expanded.is_some() || edge.turn((r.w, r.h)).1 > views::bar::PILL_H;
+                    if whole && st.cfg.bar.separate_capsules {
+                        if raised {
+                            shadow(p, st, r, radius);
+                        }
                         let pal = overlay::shelf_palette(st.pal, true);
                         p.fill_gradient(r, radius, &[(0.0, pal.tint.0), (1.0, pal.tint.1)], false);
-                        p.stroke(r, radius, 1.0, pal.rim.0);
+                        p.stroke(r, radius, if pal.edge.is_some() { 2.0 } else { 1.0 }, pal.rim.0);
+                    } else if !whole || raised {
+                        glass(p, st, r, radius);
                     }
-                    view(p, st, ctx, &what, r, 0.0);
+                    let out = view(p, st, ctx, &what, r, 0.0);
+                    if let Some(What::Tip(text)) = open {
+                        if let Some(spot) = out.spots.iter().find(|s| s.tip.as_ref() == Some(text)) {
+                            tip_from = Some(spot.r.offset(r.x - cut.0, r.y - cut.1));
+                        }
+                    }
                 }
                 if let Some((r, what)) = &beside {
-                    let r = r.offset(cut.0, cut.1);
-                    glass(p, st, r, views::radius(st, what, (r.w, r.h)));
+                    let at = tip_from.map_or(*r, |from| overlay::place_of(st, sh, ctx, &Panel { what: what.clone(), monitor: ctx.monitor, from }, None));
+                    let r = at.offset(cut.0, cut.1);
+                    let radius = views::radius(st, what, (r.w, r.h));
+                    if matches!(what, What::Tip(_)) {
+                        p.fill(r, radius, st.pal.solid);
+                        p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
+                        p.stroke(r, radius, 1.0, st.pal.rim.0);
+                    } else {
+                        glass(p, st, r, radius);
+                    }
                     view(p, st, ctx, what, r, scroll);
                 }
             }

@@ -153,7 +153,11 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
         What::Note => p.from,
         What::Menu(_) => layout::at(st, ctx, p.from.x, p.from.y, s),
         // Magnified apps reach above the bar.
-        What::Tip(_) => layout::above(st, ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
+        What::Tip(_) => {
+            // Leave six DIPs between the text bubble and the shelf, even over a small IME glyph.
+            let gap = if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 13.0 };
+            layout::above(st, ctx, p.from, s, gap)
+        }
         w if floats(st, w) => layout::popover(st, ctx, p.from, s),
         _ => layout::above(st, ctx, p.from, s, 10.0),
     }
@@ -589,18 +593,19 @@ impl Overlay {
         // Islands that are leaving stay as they are.
         if self.side != Side::Gone {
             for (i, s) in &mut self.bar {
-                // A panel, a message that reaches out of the strip and what hangs on the pointer have glass of their own.
+                // Preserve the capsule's opaque material as it grows, or the edge of the band
+                // cuts across the bottom controls. Only raised or dragged surfaces need a shadow.
                 let flat = matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::PILL_H && held != Some(*i);
-                let on_shelf = whole && flat && st.cfg.bar.separate_capsules;
-                if s.on_shelf != on_shelf {
-                    if on_shelf {
-                        s.glass.style(&self.style.opaque(false), &shelf_palette(st.pal, true))?;
+                let shadow = (whole && st.cfg.bar.separate_capsules).then_some(!flat);
+                if s.shelf_shadow != shadow {
+                    if let Some(raised) = shadow {
+                        s.glass.style(&self.style.opaque(raised), &shelf_palette(st.pal, true))?;
                     } else {
                         s.glass.style(&self.style, &st.pal)?;
                     }
-                    s.on_shelf = on_shelf;
+                    s.shelf_shadow = shadow;
                 }
-                s.glass.bare(whole && flat && !on_shelf, time)?;
+                s.glass.bare(whole && flat && shadow.is_none(), time)?;
             }
         }
         Ok(())
@@ -664,7 +669,7 @@ impl Overlay {
         self.depth = layout::strip(st);
         if self.whole(st) {
             let (x, y) = edge.inward(-layout::sink(st));
-            for (_, r) in places.iter_mut().filter(|p| edge.upright() || p.1.h <= views::bar::PILL_H) {
+            for (_, r) in places.iter_mut().filter(|p| st.cfg.bar.separate_capsules || edge.upright() || p.1.h <= views::bar::PILL_H) {
                 *r = r.offset(x, y);
             }
         }

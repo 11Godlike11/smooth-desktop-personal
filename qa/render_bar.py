@@ -12,6 +12,7 @@ def main():
         "start-left": ["bar-personal", "light", "screen=1366x768", "open=start", "set=bar.start_on_left=true"],
         "start-right": ["bar-personal", "screen=1366x768", "open=start", "set=bar.start_on_left=false"],
         "logo-picker": ["settings-search", "light"],
+        "ime-tip": ["bar-personal", "light", "scale=1.5", "screen=1366x768", "open=tip-ime"],
     }
     for name, (view, *options) in views.items():
         target = out / f"{name}.png"

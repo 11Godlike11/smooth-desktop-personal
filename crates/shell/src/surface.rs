@@ -1173,8 +1173,8 @@ pub struct Surface {
     key: views::Key,
     /// The list under the chrome changed since anyone asked: places have new numbers.
     pub swapped: bool,
-    /// The island is resting on an opaque shelf. A panel expanding out of it has its own material.
-    pub on_shelf: bool,
+    /// None uses the user's glass material. On the solid taskbar, only raised surfaces cast shadows.
+    pub shelf_shadow: Option<bool>,
     pub glass: Glass,
     pub page: Page,
     old: Vec<(Page, Instant)>,
@@ -1195,7 +1195,7 @@ impl Surface {
             glass.style(style, &cx.st.pal)?;
         }
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what, cx.ctx.monitor), swapped: false, on_shelf: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what, cx.ctx.monitor), swapped: false, shelf_shadow: None, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
@@ -1290,7 +1290,7 @@ impl Surface {
         } else {
             self.glass.style(style, &cx.st.pal)?;
         }
-        self.on_shelf = false;
+        self.shelf_shadow = None;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }
