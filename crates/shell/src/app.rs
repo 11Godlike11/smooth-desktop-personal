@@ -1611,6 +1611,11 @@ impl App {
         let st = &mut self.st;
         match m {
             Msg::Key(k) => self.key(k),
+            Msg::Gesture(g) => {
+                if os::touchpad::ENABLED.load(Relaxed) && !self.game && !self.run.trial && !self.run.hands_off {
+                    self.gesture(g);
+                }
+            }
             Msg::Players(players) => {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
@@ -2246,6 +2251,7 @@ impl App {
             self.failed += 1;
             if self.failed == GIVE_BACK && !self.run.trial {
                 // Nothing to show, so nobody should have to do without the real one.
+                os::touchpad::stop();
                 keys::stop();
                 tray::stop();
                 crate::parts::give_folders();
@@ -2360,6 +2366,13 @@ impl App {
         let g = &self.st.cfg.general;
         let on = !self.run.trial && !self.game;
         let win_only = !self.run.trial && self.game && g.win_key;
+        let gestures = on && !self.run.hands_off && g.touchpad_gestures;
+        os::touchpad::ENABLED.store(gestures, Relaxed);
+        if gestures {
+            os::touchpad::start(self.link.post(Msg::Gesture));
+        } else {
+            os::touchpad::stop();
+        }
         keys::WIN_ONLY.store(win_only, Relaxed);
         keys::WIN.store(on && g.win_key, Relaxed);
         keys::THEIR_START.store(self.st.cfg.search.windows_start, Relaxed);
@@ -3775,7 +3788,7 @@ impl App {
         let g = |c: &Config| {
             let g = &c.general;
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
-            let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key, g.find_key);
+            let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key, g.find_key, g.touchpad_gestures);
             (hides, g.replace_taskbar, keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
         };
         if g(&was) != g(&now) || was.tools != now.tools {
@@ -4050,6 +4063,7 @@ impl App {
         self.screen_time();
         self.save_now();
         audio::stop_listening();
+        os::touchpad::stop();
         keys::stop();
         tray::stop();
         smooth_platform::indicator::stop();

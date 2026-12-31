@@ -728,6 +728,13 @@ impl App {
                     self.say(tr("That did not work"), &e.message());
                 }
             }
+            Act::Space(to) => {
+                crate::parts::set_space(to);
+                if crate::parts::space() != to {
+                    self.say(tr("Preview with Space"), tr("That did not work"));
+                }
+                self.dirty |= topic::VIEW;
+            }
             Act::ChooseTool(t) => {
                 self.close(false);
                 jobs::choose_tool(&self.link, t);

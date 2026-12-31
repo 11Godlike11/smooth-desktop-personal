@@ -1827,6 +1827,39 @@ impl App {
 
     // Keys pressed anywhere, from the hook.
 
+    /// Use the personal overview and the existing native desktop controls.
+    pub fn gesture(&mut self, g: smooth_core::gesture::Gesture) {
+        use smooth_core::gesture::{Dir, Gesture};
+        match g {
+            Gesture::Swipe(3, Dir::Up) => self.task_view(self.here()),
+            Gesture::Swipe(3, Dir::Down) if self.panel().is_some() => self.close(true),
+            Gesture::Swipe(3, Dir::Down) => self.show_desktop(),
+            Gesture::Swipe(3, Dir::Left | Dir::Right) => {
+                let by = if matches!(g, Gesture::Swipe(3, Dir::Left)) { -1 } else { 1 };
+                if self.panel() == Some(&What::Switcher) {
+                    self.choose(by);
+                } else {
+                    self.windows();
+                    let list: Vec<_> = self.st.wins.iter().filter(|w| !w.minimized && !wins::elsewhere(w.hwnd)).map(|w| w.hwnd).collect();
+                    if list.len() > 1 {
+                        let cur = wins::root_owner(wins::foreground());
+                        let pos = list.iter().position(|&h| h == cur).unwrap_or(0);
+                        let next = (pos as isize + by).rem_euclid(list.len() as isize) as usize;
+                        self.close(false);
+                        wins::activate(list[next]);
+                    }
+                }
+            }
+            Gesture::Tap(3) => self.key(if self.st.cfg.general.find_key { keys::Key::Find } else { keys::Key::Search }),
+            Gesture::Swipe(4, Dir::Up) => self.key(keys::Key::Win),
+            Gesture::Swipe(4, Dir::Down) => self.key(keys::Key::Quick),
+            Gesture::Swipe(4, Dir::Left) if !self.st.desks.all.is_empty() => self.next_desk(-1),
+            Gesture::Swipe(4, Dir::Right) if !self.st.desks.all.is_empty() => self.next_desk(1),
+            Gesture::Tap(4) => self.key(keys::Key::Notifications),
+            _ => {}
+        }
+    }
+
     pub fn key(&mut self, k: keys::Key) {
         use keys::Key;
         let toggle = |a: &mut App, w: What, any: bool| {

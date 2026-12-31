@@ -45,6 +45,8 @@ const HELP: &str = "Smooth Desktop Personal [option]
 const PATIENCE: Duration = Duration::from_secs(2);
 
 fn main() {
+    // Exclude the working directory, including in independently launched WinRust tools.
+    let _ = unsafe { windows::Win32::System::LibraryLoader::SetDllDirectoryW(windows::core::w!("")) };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
     let first = arg(0);

@@ -409,6 +409,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.date_format",
             "status.calendar",
             "status.hidden",
+            "status.battery",
             "status.battery_percent",
             "status.devices",
             "status.keyboard",
@@ -493,7 +494,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.shots",
             "alerts.downloads",
         ],
-        Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "general.find_key", "switcher.same_app"],
+        Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "general.find_key", "general.touchpad_gestures", "switcher.same_app"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
@@ -573,6 +574,15 @@ fn stand_ins(l: &mut List) {
     if tools.chosen(Tool::Files).is_none() {
         l.toggle(tr("File manager"), "Win + E", tools.own_files, |c| c.tools.own_files ^= true);
         if tools.own_files {
+            use crate::parts::Space;
+            let now = crate::parts::space();
+            let sub = match now {
+                Space::Both => tr("A tap keeps it open, holding shows it until you let go"),
+                Space::Hold => tr("It closes when you let go"),
+                Space::Press => tr("Press again to close it"),
+            };
+            let items = [(tr("Both"), Space::Both), (tr("Hold"), Space::Hold), (tr("Press"), Space::Press)].map(|(t, s)| (t.to_string(), s == now, Act::Space(s)));
+            l.choose(tr("Preview with Space"), sub, &items);
             l.toggle(tr("Open folders from other apps"), tr("Use the built-in file manager until you quit. Existing custom handlers are kept."), tools.redirect_folders, |c| {
                 c.tools.redirect_folders ^= true
             });
@@ -913,6 +923,7 @@ fn islands(l: &mut List) {
     if st.battery.is_some() {
         symbol(l, tr("Battery"), Symbol::Battery);
         if cfg.status.shows(Symbol::Battery) {
+            l.pick(tr("Battery icon"), "", picks!(cfg.status.battery, status.battery; tr("Classic") => BatteryLook::Classic, tr("Ring") => BatteryLook::Ring, tr("Rounded") => BatteryLook::Rounded));
             l.pick(
                 tr("Battery percentage"),
                 &tr("Low is {} or less").replace("{}", &percent(Status::LOW)),
@@ -1292,6 +1303,7 @@ fn keys(l: &mut List) {
     if cfg.general.win_key {
         l.toggle("Win+S", tr("Opens this search. Switched off, that of Windows"), cfg.general.search_key, |c| c.general.search_key ^= true);
     }
+    l.toggle(tr("Touchpad gestures"), tr("3-finger & 4-finger swipes and taps for windows, desktop, search and panels"), cfg.general.touchpad_gestures, |c| c.general.touchpad_gestures ^= true);
     l.section(tr("All shortcuts"));
     for (k, t) in [
         ("Win + Tab", tr("Task view")),

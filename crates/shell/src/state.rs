@@ -400,6 +400,7 @@ pub enum Act {
     /// Copy this program to the user's programs and go on from there.
     Install,
     /// Write the settings into a file of the user's choice, or take them from one.
+    Space(crate::parts::Space),
     ChooseTool(Tool),
     KeepSettings,
     LoadSettings,

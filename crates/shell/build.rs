@@ -1,6 +1,10 @@
 //! Gives the program its icons, its manifest and what Explorer says about it.
 fn main() {
     println!("cargo:rerun-if-changed=res");
+    // Static MSVC releases import Windows components, never copies next to the EXE.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
     let mut r = winresource::WindowsResource::new();
     r.set_icon("res/smooth-desktop.ico")
         .set_manifest_file("res/smooth-desktop.manifest")

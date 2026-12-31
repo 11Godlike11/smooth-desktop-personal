@@ -19,6 +19,32 @@ const IDS: [&str; 2] = ["SmoothDesktopPersonal.Files", "SmoothDesktopPersonal.Ta
 static TASK_PATH: LazyLock<String> = LazyLock::new(|| util::system("taskmgr.exe"));
 static FILES_PATH: LazyLock<String> = LazyLock::new(util::explorer);
 
+fn preview_dir() -> std::path::PathBuf {
+    util::data_dir().join("apps").join("rust-explorer")
+}
+
+/// What the space bar does with the look into a file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Space {
+    /// A tap leaves it open until the next, a long press shows it until the key is let go. As on a Mac.
+    Both,
+    Hold,
+    Press,
+}
+/// The file manager looks for the same files (`way` there). None of them: `Both`.
+const SPACES: [(Space, &str); 2] = [(Space::Hold, "hold-preview"), (Space::Press, "press-preview")];
+pub fn space() -> Space {
+    SPACES.iter().find(|s| preview_dir().join(s.1).exists()).map_or(Space::Both, |s| s.0)
+}
+pub fn set_space(to: Space) {
+    let dir = preview_dir();
+    if std::fs::create_dir_all(&dir).is_err() { return; }
+    for (what, name) in SPACES {
+        let p = dir.join(name);
+        let _ = if what == to { std::fs::write(p, "") } else { std::fs::remove_file(p) };
+    }
+}
+
 fn task_manager(app: &App) -> bool {
     app.id.eq_ignore_ascii_case(TASKMGR) || app.target.eq_ignore_ascii_case(&TASK_PATH)
 }

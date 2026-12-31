@@ -6,7 +6,7 @@ use smooth_compose::Align;
 use smooth_core::agents::{Maker, Phase};
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
+use smooth_core::config::{Ai, AtRest, Bar, BatteryLook, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
@@ -411,6 +411,44 @@ pub fn loud(v: f32) -> char {
         _ => g::VOLUME[3],
     }
 }
+fn battery_room(look: BatteryLook) -> (f32, f32) {
+    match look {
+        BatteryLook::Classic => (19.0, 3.0),
+        BatteryLook::Ring => (15.0, 5.0),
+        BatteryLook::Rounded => (20.5, 4.5),
+    }
+}
+/// How full the battery is, in the look that is chosen: see `BatteryLook`. On the cable there is a bolt in it.
+pub fn battery(ui: &Ui, r: Rect, b: &smooth_platform::power::Battery) {
+    let c = ui.c;
+    let look = ui.st.cfg.status.battery;
+    if look == BatteryLook::Classic {
+        return ui.p.icon(battery_glyph(b), r, r.w.min(18.0), battery_color(b, &c, c.text));
+    }
+    let col = battery_color(b, &c, c.text);
+    if look == BatteryLook::Rounded {
+        let q = r.center(20.5, 10.0);
+        let body = rect(q.x, q.y, 18.0, q.h);
+        // Never so little that nothing of it is seen, and only all of it when it is full.
+        let full = match b.percent {
+            100.. => 1.0,
+            p => (f32::from(p) / 100.0).clamp(0.1, 0.94),
+        };
+        let rest = c.text.alpha(0.32);
+        ui.p.fill_gradient(body, 3.4, &[(0.0, col), (full, col), (full, rest), (1.0, rest)], true);
+        ui.p.fill(rect(body.right() + 1.0, q.cy() - 1.75, 1.5, 3.5), 0.75, rest);
+        if b.plugged {
+            ui.p.icon(g::BOLT, body, 10.0, c.solid);
+        }
+        return;
+    }
+    let q = r.center(15.0, 15.0);
+    ui.p.ring(q.cx(), q.cy(), 6.5, 2.0, f32::from(b.percent.min(100)) / 100.0, col, c.track);
+    if b.plugged {
+        ui.p.icon(g::BOLT, q, 7.5, col);
+    }
+}
+
 pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
     let i = (b.percent as usize + 5) / 10;
     if b.plugged {
@@ -697,7 +735,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                             (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
                             (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
                             (Symbol::Battery, Some(b)) => {
-                                f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
+                                let (width, gap) = battery_room(st.cfg.status.battery);
+                                if st.cfg.status.battery == BatteryLook::Classic {
+                                    f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
+                                } else {
+                                    f.add(width, |ui, r| battery(ui, r, b));
+                                }
                                 let low = b.percent <= Status::LOW && !b.plugged;
                                 let number = match st.cfg.status.battery_percent {
                                     Percentage::Always => true,
@@ -705,7 +748,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                                     Percentage::Never => false,
                                 };
                                 if number {
-                                    f.step(3.0);
+                                    f.step(gap);
                                     f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), if f.down { 11.0 } else { 12.5 }, 400, c.dim);
                                 }
                             }

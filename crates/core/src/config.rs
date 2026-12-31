@@ -132,6 +132,7 @@ choice!(
     /// Keep the regional and alternate-calendar options alongside Gregorian taskbar presets.
     DateShows { Day, Windows, Full, Iso, MonthDay, Weekday, Custom, Off }
 );
+choice!(BatteryLook { Classic, Ring, Rounded });
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(
     /// The thin line around the glass.
@@ -445,6 +446,8 @@ pub struct General {
     /// Win+S opens our search, not that of Windows.
     pub search_key: bool,
     pub find_key: bool,
+    /// Opt in only after disabling the equivalent Windows gestures.
+    pub touchpad_gestures: bool,
     pub clock: Clock,
     pub week: Week,
     /// What months, days and years are counted by.
@@ -912,6 +915,7 @@ pub struct Status {
     /// A click on the clock opens the calendar, and not all that the pill has.
     pub calendar: bool,
     pub hidden: Vec<Symbol>,
+    pub battery: BatteryLook,
     pub battery_percent: Percentage,
     /// A ring for the battery of each Bluetooth device that is connected.
     pub devices: bool,
@@ -1174,6 +1178,7 @@ impl Default for General {
             clips_key: true,
             search_key: true,
             find_key: true,
+            touchpad_gestures: false,
             clock: Clock::Auto,
             week: Week::Auto,
             calendar: Calendar::Gregorian,
@@ -1292,6 +1297,7 @@ impl Default for Status {
             time_format: String::new(),
             calendar: false,
             hidden: vec![],
+            battery: BatteryLook::Classic,
             battery_percent: Percentage::Always,
             devices: false,
             keyboard: Shows::Auto,
@@ -2061,6 +2067,17 @@ mod tests {
         for (raw, is) in [("20", 20.0), ("-4.0", 0.0), ("90.0", 24.0), ("7.6", 8.0), ("nan", 8.0), ("'lots'", 8.0)] {
             assert_eq!(Config::parse(&format!("[bar]\ndistance = {raw}")).bar.distance, is, "distance = {raw}");
         }
+    }
+    #[test]
+    fn desktop_inputs_are_opt_in_and_round_trip() {
+        let mut cfg = Config::parse("[status]\nseconds = true");
+        assert!(cfg.status.seconds && !cfg.general.touchpad_gestures);
+        assert_eq!(cfg.status.battery, BatteryLook::Classic);
+        cfg.status.battery = BatteryLook::Ring;
+        cfg.general.touchpad_gestures = true;
+        let saved = Config::parse(&toml::to_string_pretty(&cfg).unwrap());
+        assert!(saved.general.touchpad_gestures && saved.status.seconds);
+        assert_eq!(saved.status.battery, BatteryLook::Ring);
     }
     #[test]
     fn the_tray_starts_next_to_the_clock() {
