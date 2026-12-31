@@ -1,6 +1,6 @@
 # Smooth Desktop Personal
 
-Windows 11 x64 自用版 · 1.1.5 · 2026-12-31
+Windows 11 x64 自用版 · 1.1.6 · 2026-12-31
 
 用 Smooth 显示任务栏、开始菜单、Win+Tab 任务视图与 Alt+Tab 窗口切换器。保留 Explorer 和 Windows 虚拟桌面。WinRust 的文件管理器和任务管理器按需在单独的进程中运行。
 
@@ -20,6 +20,25 @@ Windows 11 x64 自用版 · 1.1.5 · 2026-12-31
 - **时间和日期**　在“设置 → 任务栏组件 → 时钟和状态”选字号和字重。时间格式可填 `HH:mm`、`HH:mm:ss` 或 `tt h:mm`。将日期设为“自定义日期”后可填 `yyyy-MM-dd ddd` 或 `M月d日 dddd`。横向任务栏同时显示两项时可以改成双行或交换顺序。“单击时钟时打开”可选主页或日历。两者都跟随时钟所在的状态胶囊，点击通用胶囊仍从原位展开。
 - **电池图标**　在有电池的设备上，打开“设置 → 任务栏组件 → 时钟和状态”并显示电池，可选经典、圆环或圆角。
 - **电表组件**　在“设置 → 任务栏组件”或“设置 → 天气和账户”中启用“电表”，可填电表蓝牙 MAC/表号直接由 Smooth 原生蓝牙独立抄表（支持选填米家温湿度计 MiBeacon 被动监听），也可填本地或 Tailscale 服务地址远程查看。任务栏实时显示剩余电量与功率，点击展开 24 小时功率曲线、预计可用时长、室内温湿度及快捷抄表/充值入口。
+- **托盘**　有底板时，固定的托盘图标直接排在底板上。隐藏底板时，图标共用一块小圆角背景，方便在不同壁纸上辨认。
+
+## 中国大陆日历
+
+单击任务栏时钟，在主页周历或完整月历中查看农历、节气和节日。简体中文界面使用公历、且附加历法为关闭或中国农历时默认启用。可在“设置 → 常规 → 中国大陆日历”选择自动、开启或关闭。开启时仍需使用公历主日历。默认周一开始，手动指定的周起始日优先。
+
+- “休”标出通知中的放假日期，“班”标出调休上班日。选中某天看农历和假期进度，点月份旁的“放假通知”打开对应年份的政府原文。没有核实的年份保留农历和节日，不推算调休。
+- [放假数据](https://github.com/11Godlike11/smooth-desktop-personal/blob/main/calendar/china.json)逐年记录国务院办公厅通知的文号、政府原文、放假区间和补班日期。此版内置 [2025 年](https://www.forestry.gov.cn/c/www/szxx/594663.jhtml)、[2026 年](https://www.beijing.gov.cn/zhengce/zhengcefagui/202511/t20251104_4258873.html)和 [2027 年](https://www.forestry.gov.cn/lyj/1/szxx/20261105/695102.html)安排。1901 至 2100 年农历、节气按北京时间离线计算，历表可查阅[香港天文台](https://www.hko.gov.hk/tc/gts/time/conversion.htm)。
+- 日历启用时，程序启动及之后每 24 小时从自用仓库检查调休数据。主通道为 raw.githubusercontent.com，失败时尝试 api.github.com，不上传日程。校验通过后直接生效，更新失败时沿用缓存或内置数据。可在“设置 → 常规”关闭“每日更新放假调休安排”，它与软件自动更新分开控制。
+
+[春节月历预览](https://github.com/11Godlike11/smooth-desktop-personal/blob/main/docs/calendar-spring.png) · [跨月补班预览](https://github.com/11Godlike11/smooth-desktop-personal/blob/main/docs/calendar-makeup.png)
+
+## 剪贴板与截图
+
+- **Win+V**　在“设置 → 隐私”开启“记住我复制的内容”，再到“设置 → 快捷键”开启 Win+V。默认浮窗靠近输入光标，应用未提供光标位置时跟随鼠标。拖动顶部横条可挪开浮窗。也能将“剪贴板位置”改为鼠标旁、屏幕中间或原胶囊。
+- **截图**　Win+Shift+S 和单按 Print Screen 默认沿用 Windows。在“设置 → 快捷键 → 屏幕截图”可分别交给 Smooth。打开任一项后，Smooth 快速设置与搜索中的截图入口也使用内置工具。拖动框选后自动复制，按 Enter 截取整个桌面，按 Esc 或右键取消。初始化失败时回到系统截图工具。“通知”中的截图预览单独控制。
+- 内置截图基于 [Smooth Desktop 的截图模块](https://github.com/laroping/smooth-desktop/blob/b4948f02b02fec1c99b6b9ace5eaa161470bc9a3/crates/shell/src/snip.rs)，无需安装第三方截图程序。截图直接写入剪贴板，是否保留历史取决于隐私设置。
+
+[查看剪贴板位置与截图接管设置](https://github.com/11Godlike11/smooth-desktop-personal/blob/main/docs/shortcuts.png)
 
 ## 文件预览和触控板
 
@@ -102,4 +121,4 @@ cargo test --locked -p smooth-shell --bin smooth-desktop views::find::tests
 - 桌面栏及核心同步到 [fursonek/smooth 0.7.1](https://github.com/fursonek/smooth/tree/0b93af734ee2cc3ff02f89d10e24eb874bd22107)，保留 WinRust 工具集成和自用改动。项目沿用 [GPL 3.0](LICENSE)。
 - 文件管理器、任务管理器及共用模块源自 [WinRust](https://github.com/HuhDept/WinRust)，© 2026 Lemxy，修改后继续保留 [MIT 和 Apache-2.0 许可](licenses/winrust/)。
 - WebView2Loader.dll 为 Microsoft WebView2 SDK 的 x64 加载器。网页和 PDF 预览还需系统中的 WebView2 Runtime。
-- `docs/history` 仅保存原项目说明与历史记录。自用版采用 Windows 原生桌面和右键菜单，截图走系统截图工具，不提供原版永久模式及提权热键助手。
+- `docs/history` 仅保存原项目说明与历史记录。自用版采用 Windows 原生桌面和右键菜单，截图可选 Windows 截图工具或内置 Smooth 截图，不提供原版永久模式及提权热键助手。
