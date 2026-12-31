@@ -723,7 +723,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 return;
             }
             let long = st.long_date(day) + &st.second(day).map_or(String::new(), |d| format!(" · {}", d.full));
-            let (name, opens) = if st.cfg.status.calendar { ("Calendar", What::Calendar) } else { ("Home", What::Home) };
+            let (name, opens) = clock_target(&st.cfg.status);
             chunk(f, tr(name), format!("{long}{}{}", comma(), st.clock(minutes(st.now))), Some(smooth_core::i18n::capital(&long)), Act::Toggle(opens), &mut |f| {
                 clock_face(f, st, clock, &date);
             });
@@ -1677,6 +1677,10 @@ fn clock_cells(r: Rect, date: f32, time: f32, stacked: bool, reverse: bool, size
         let place = |w, end| rect(if end { r.right() - w } else { r.x }, r.y, w, r.h);
         (place(date, reverse), place(time, !reverse))
     }
+}
+
+pub(crate) fn clock_target(status: &Status) -> (&'static str, What) {
+    if status.calendar { ("Calendar", What::Calendar) } else { ("Home", What::ClockHome) }
 }
 
 fn clock_face(f: &mut Flow, st: &State, clock: bool, date: &str) {

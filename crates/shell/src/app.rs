@@ -839,7 +839,7 @@ impl App {
         let mixing = match self.panel() {
             Some(What::Quick(Quick::Sound)) => true,
             Some(What::Quick(Quick::Main)) => self.st.mixer,
-            Some(What::Home) => self.st.cfg.home.media && self.st.track.is_some(),
+            Some(What::Home | What::ClockHome) => self.st.cfg.home.media && self.st.track.is_some(),
             Some(What::Player) => true,
             _ => false,
         };
@@ -2291,7 +2291,7 @@ impl App {
     }
     /// Whether a panel with the music card is open.
     pub fn music_card(&self) -> bool {
-        matches!(self.panel(), Some(What::Home | What::Player))
+        matches!(self.panel(), Some(What::Home | What::ClockHome | What::Player))
     }
     fn sings(&self) -> bool {
         let read = self.music_card() && self.st.tab == Tab::Lyrics;
@@ -2831,7 +2831,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Calendar | What::Quick(_) => Island::Status,
+            What::Weather | What::ClockHome | What::Calendar | What::Quick(_) => Island::Status,
             What::Start => Island::Start,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
@@ -2914,7 +2914,7 @@ impl App {
     fn prepare(&mut self, w: &What) {
         self.watch(Some(w));
         self.st.mixer = false;
-        if self.st.reads.is_none() && matches!(w, What::Clips | What::Shot | What::Home) {
+        if self.st.reads.is_none() && matches!(w, What::Clips | What::Shot | What::Home | What::ClockHome) {
             jobs::reads(&self.link);
         }
         if matches!(w, What::Quick(Quick::Main | Quick::Tray) | What::Widget(Island::Tray)) {
@@ -2937,7 +2937,7 @@ impl App {
                 }
             }
             What::Clips => self.open_clips(),
-            What::Home | What::Calendar => {
+            What::Home | What::ClockHome | What::Calendar => {
                 // Without the music card there would be no button to leave them.
                 if !self.st.cfg.home.media && self.st.tab == Tab::Lyrics {
                     self.st.tab = Tab::Stash;

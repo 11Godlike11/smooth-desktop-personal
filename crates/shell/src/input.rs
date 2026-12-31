@@ -1877,13 +1877,14 @@ impl App {
                 if self.screen(self.here()).is_some_and(|s| crate::views::crowded_out(&self.st, s.ctx)) {
                     self.st.month = false;
                 }
-                if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {
+                let home = if self.panel() == Some(&What::ClockHome) { What::ClockHome } else { What::Home };
+                if self.panel() == Some(&home) && self.st.tab != Tab::Notes {
                     self.set_field(None);
                     self.st.tab = Tab::Notes;
-                    self.open(What::Home, Some(self.here()), None);
+                    self.open(home, Some(self.here()), None);
                 } else {
                     self.st.tab = Tab::Notes;
-                    toggle(self, What::Home, false);
+                    toggle(self, home, false);
                 }
             }
             Key::Tray => {

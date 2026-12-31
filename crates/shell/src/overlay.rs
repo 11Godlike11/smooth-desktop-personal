@@ -1733,6 +1733,29 @@ mod tests {
         assert!(stays_open(&What::Switcher));
     }
     #[test]
+    fn clock_click_keeps_home_and_calendar_on_the_status_island() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let pill = rect(70.0, 900.0, 180.0, 40.0);
+        let status = rect(500.0, 900.0, 210.0, 40.0);
+        let places = [(Island::Pill, pill), (Island::Status, status)];
+        for calendar in [false, true] {
+            st.cfg.status.calendar = calendar;
+            let (_, target) = views::bar::clock_target(&st.cfg.status);
+            assert_eq!(target, if calendar { What::Calendar } else { What::ClockHome });
+            assert_eq!(views::topics(&target), views::topics(if calendar { &What::Calendar } else { &What::Home }));
+            assert_eq!(layout::anchored(&target, pill, &places), status);
+            assert_eq!(panel_owner(&target), Some(Island::Status));
+            for (edge, floating) in [(Edge::Bottom, false), (Edge::Bottom, true), (Edge::Left, false)] {
+                st.cfg.bar.edge = edge;
+                st.cfg.bar.floating_panels = floating;
+                let expands = !floating && !edge.upright();
+                assert_eq!(grows_from(&st, &target), expands.then_some(Island::Status));
+                assert_eq!(grows_from(&st, &What::Home), expands.then_some(Island::Pill));
+            }
+        }
+    }
+    #[test]
     fn floating_panels_leave_their_islands_in_place() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);

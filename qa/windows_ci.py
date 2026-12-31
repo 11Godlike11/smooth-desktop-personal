@@ -25,6 +25,7 @@ TESTS = [
     "keys::tests::",
     "capsule_shelf_fills_gaps",
     "floating_panels_leave_their_islands_in_place",
+    "clock_click_keeps_home_and_calendar_on_the_status_island",
     "start_opens_where_it_is_told_to",
     "status_labels_share_a_visual_centre",
     "ink_center_keeps_non_digit_signs_aligned",

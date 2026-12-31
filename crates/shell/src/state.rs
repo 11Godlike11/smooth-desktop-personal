@@ -33,6 +33,8 @@ use std::time::{Duration, Instant};
 pub enum What {
     Island(Island),
     Home,
+    /// Same content as Home, but the clock owns the opening and closing animation.
+    ClockHome,
     /// The music card of Home on its own.
     Player,
     /// The whole month, which the clock can open.
