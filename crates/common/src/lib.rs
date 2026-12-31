@@ -142,6 +142,9 @@ pub fn reveal(path: &str) {
     }
 }
 
+/// Read-only WM_COPYDATA query: UTF-16 folder, NUL, optional child name, NUL.
+pub const CONFIRM_FOLDER: usize = 0x5350_4451;
+pub const BIN_FOLDER: &str = "shell:RecycleBinFolder";
 pub const THIS_PC: &str = "shell:MyComputerFolder";
 
 pub fn is_this_pc_address(address: &str) -> bool {

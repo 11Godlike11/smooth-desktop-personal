@@ -26,6 +26,18 @@ pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
     }
     match m {
         WM_CREATE => { create(h); follow::watch(h); 0 }
+        WM_COPYDATA => {
+            use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+            let Some(packet) = (lp as *const COPYDATASTRUCT).as_ref() else { return 0 };
+            if packet.dwData != winrust_common::CONFIRM_FOLDER || packet.lpData.is_null()
+                || LOADING.get() || IsWindowEnabled(h) == 0 || IsIconic(h) != 0 || IsWindowVisible(LIST.get()) == 0
+                || !QUERY.with(|q| q.try_borrow().is_ok_and(|v| v.is_empty())) { return 0; }
+            let expected = winrust_common::BIN_FOLDER.encode_utf16().chain([0, 0]).flat_map(u16::to_le_bytes);
+            let n = packet.cbData as usize;
+            (n == (winrust_common::BIN_FOLDER.len() + 2) * 2 &&
+                std::slice::from_raw_parts(packet.lpData.cast::<u8>(), n).iter().copied().eq(expected)) as LRESULT
+        }
         follow::WM_BIN_CHANGED => { follow::refresh(h); 0 }
         follow::WM_BIN_NEWS => {
             let news = *Box::from_raw(lp as *mut follow::News);

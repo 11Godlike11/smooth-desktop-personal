@@ -717,10 +717,12 @@ impl App {
                 // How to select a file is different in every program, so another one shows the folder.
                 util::thread("open", move || {
                     vault::lend(&p);
-                    match std::path::Path::new(&p).parent().and_then(|d| d.to_str()) {
-                        Some(d) if tools.chosen(Tool::Files).is_some() => launch(&tools, d),
-                        _ if tools.own_files => crate::parts::reveal(&p),
-                        _ => util::reveal(&p),
+                    if tools.chosen(Tool::Files).is_some() {
+                        launch(&tools, std::path::Path::new(&p).parent().and_then(|d| d.to_str()).unwrap_or(&p));
+                    } else if tools.own_files {
+                        crate::parts::reveal(&p);
+                    } else {
+                        util::reveal(&p);
                     }
                 });
             }
@@ -928,7 +930,7 @@ impl App {
                 if admin || !crate::folders::command(&tools, &program, &args) { util::run(&program, &args, admin); }
             } else if let Some(target) = part.filter(|_| !admin) {
                 launch(&tools, &target);
-            } else if !admin && crate::folders::destination(&tools, &id) {
+            } else if !admin && crate::folders::application(&tools, &id) {
                 return;
             } else if let Err(why) = apps::launch(&id, admin) {
                 if why.code() != windows::Win32::Foundation::ERROR_CANCELLED.to_hresult() {

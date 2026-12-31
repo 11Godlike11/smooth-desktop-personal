@@ -3918,7 +3918,8 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
-        if was.tools.typing_filters != now.tools.typing_filters && !self.run.trial {
+        if !self.run.trial && (was.tools.typing_filters != now.tools.typing_filters
+            || was.tools.own_files != now.tools.own_files || was.tools.file_manager != now.tools.file_manager) {
             // WinRust reloads the file in a separate process when notified.
             self.save();
             smooth_platform::util::thread("folder-setting", || {

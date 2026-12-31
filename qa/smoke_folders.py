@@ -31,10 +31,10 @@ def verify_selection(exe: Path):
         pid = w.DWORD()
         return hwnd and owner(hwnd, c.byref(pid)) and pid.value == child.pid
 
-    def query(hwnd, target):
-        # WM_COPYDATA with the read-only probe ID. Never post a navigation request.
+    def send_target(hwnd, target, message=0x53504451):
+        # Default to the read-only probe and only talk to our own isolated WinRust child.
         payload = c.create_string_buffer(f"{target.parent}\0{target.name}\0".encode("utf-16-le"))
-        packet = CopyData(0x53504451, len(payload) - 1, c.addressof(payload))
+        packet = CopyData(message, len(payload) - 1, c.addressof(payload))
         result = c.c_size_t()
         if ours(hwnd) and send(hwnd, 0x004A, 0, c.byref(packet), 0x0002, 500, c.byref(result)):
             return result.value
@@ -63,12 +63,19 @@ def verify_selection(exe: Path):
                         if ours(hwnd):
                             break
                 if hwnd:
-                    result = query(hwnd, target)
+                    result = send_target(hwnd, target)
                     if result == 1:
-                        if query(hwnd, other) != 0 or query(hwnd, target) != 1:
+                        if send_target(hwnd, other) != 0 or send_target(hwnd, target) != 1:
                             raise RuntimeError("WinRust did not distinguish the selected file from its sibling")
-                        print("WinRust confirmed the selected file and rejected its sibling.")
-                        return
+                        # The regular TAB_MAGIC request must replace the selection in this window.
+                        if send_target(hwnd, other, 0x52585441) != 1:
+                            raise RuntimeError("WinRust rejected the second selection request")
+                        while time.monotonic() < deadline:
+                            if send_target(hwnd, other) == 1 and send_target(hwnd, target) == 0:
+                                print("WinRust confirmed both selections and rejected each unselected sibling.")
+                                return
+                            time.sleep(0.1)
+                        raise TimeoutError("WinRust did not move the selection to the second file")
                 time.sleep(0.1)
             raise TimeoutError(f"WinRust selection not confirmed, pid={child.pid} hwnd={hwnd} reply={result}")
         finally:

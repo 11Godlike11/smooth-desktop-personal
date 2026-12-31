@@ -3,7 +3,7 @@
 use super::*;
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 
-const CONFIRM: usize = 0x5350_4451;
+use winrust_common::CONFIRM_FOLDER as CONFIRM;
 pub(super) const MOVE_TAB: wm::Msg<(usize, PathBuf)> = wm::Msg::new(WM_TAB_MOVE);
 
 pub(super) unsafe fn receive(h: HWND, lp: LPARAM) -> LRESULT {

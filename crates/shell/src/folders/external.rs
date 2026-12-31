@@ -6,7 +6,7 @@ use std::{collections::HashSet, path::Path, sync::{atomic::{AtomicUsize, Orderin
 use windows::core::{w, Interface};
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
-    System::{Com::{CoCreateInstance, CoTaskMemFree, IServiceProvider, CLSCTX_ALL}, DataExchange::COPYDATASTRUCT, Variant::VARIANT},
+    System::{Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IServiceProvider, CLSCTX_ALL, COINIT_MULTITHREADED}, DataExchange::COPYDATASTRUCT, Variant::VARIANT},
     UI::{Input::KeyboardAndMouse::{GetAsyncKeyState, IsWindowEnabled, VK_SHIFT}, Shell::*, WindowsAndMessaging::*},
 };
 
@@ -40,13 +40,20 @@ pub fn opened(window: isize) {
         if !set.insert(window) { return; }
     }
     // Don't pile up background threads if a shell extension stops answering.
-    if unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } < 0 || BUSY.load(SeqCst) >= 4 { return; }
+    if unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } < 0 { return; }
+    if BUSY.fetch_update(SeqCst, SeqCst, |n| (n < 4).then_some(n + 1)).is_err() { return; }
+    struct Slot;
+    impl Drop for Slot {
+        fn drop(&mut self) { BUSY.fetch_sub(1, SeqCst); }
+    }
+    let slot = Slot;
     let started = Instant::now();
     let pid = wins::pid(hwnd(window));
-    util::thread("folder handoff", move || {
-        BUSY.fetch_add(1, SeqCst);
+    let _ = std::thread::Builder::new().name("folder handoff".into()).spawn(move || {
+        let _slot = slot;
+        if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() { return; }
         transfer(window, pid, token, started);
-        BUSY.fetch_sub(1, SeqCst);
+        unsafe { CoUninitialize(); }
     });
 }
 
@@ -110,6 +117,7 @@ fn snapshot(sw: &IShellWindows, frame: isize) -> Option<Place> {
             if GetAncestor(view.GetWindow().ok()?, GA_ROOT) != hwnd(frame) { return None; }
             found = Some(view_place(&view.cast().ok()?)?);
         }
+        if sw.Count().ok()? != n { return None; }
         found
     }
 }
@@ -121,10 +129,9 @@ fn verified_destination(target: &Place) -> bool {
     if front == 0 || wins::class(h) != (if bin { "RxBin" } else { "RustExplorer" }) { return false; }
     let Some(path) = util::process_path(wins::pid(h)) else { return false };
     if !std::env::current_exe().is_ok_and(|exe| exe.as_os_str().eq_ignore_ascii_case(Path::new(&path).as_os_str())) { return false; }
-    if bin { return true; }
     let s = format!("{}\0{}\0", target.folder, target.child.as_deref().unwrap_or_default());
     let text: Vec<_> = s.encode_utf16().collect();
-    let packet = COPYDATASTRUCT { dwData: 0x53504451, cbData: (text.len() * 2) as u32, lpData: text.as_ptr().cast_mut().cast() };
+    let packet = COPYDATASTRUCT { dwData: winrust_common::CONFIRM_FOLDER, cbData: (text.len() * 2) as u32, lpData: text.as_ptr().cast_mut().cast() };
     let mut answer = 0;
     let sent = unsafe { SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&packet as *const _ as isize),
         SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, 180, Some(&mut answer)) };
@@ -144,8 +151,11 @@ fn transfer(frame: isize, pid: u32, token: usize, start: Instant) {
     // Shell registration is asynchronous. Give /select time to arrive before treating it as just a directory.
     while valid() && start.elapsed() < Duration::from_millis(1600) {
         std::thread::sleep(Duration::from_millis(100));
-        if !source() || wins::foreground() != frame { continue; }
-        let Some(place) = snapshot(&sw, frame) else { continue };
+        if !source() || wins::foreground() != frame {
+            if previous.is_some() { return; }
+            continue;
+        }
+        let Some(place) = snapshot(&sw, frame) else { previous = None; continue };
         let Some(first) = previous.as_ref() else { previous = Some(place); continue };
         if first.folder != place.folder { return; }
         if *first != place { previous = Some(place); continue; }
@@ -154,7 +164,8 @@ fn transfer(frame: isize, pid: u32, token: usize, start: Instant) {
             std::thread::sleep(Duration::from_millis(65));
             if !verified_destination(&place) { continue; }
             let same = snapshot(&sw, frame);
-            if source() && unchanged(token, EPOCH.load(SeqCst), &place, same.as_ref(), verified_destination(&place)) && valid() {
+            // WM_COPYDATA can block. Check tabs and the original PID again afterwards.
+            if unchanged(token, EPOCH.load(SeqCst), &place, same.as_ref(), verified_destination(&place)) && source() && valid() {
                 wins::close(frame);
             }
             return;
