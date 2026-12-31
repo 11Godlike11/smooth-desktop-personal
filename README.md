@@ -1,8 +1,10 @@
 # Smooth Desktop Personal
 
-Windows 11 x64 自用版 · 1.1.10 · 2026-12-31
+Windows 11 x64 自用版 · 1.1.11 · 2026-12-31
 
 用 Smooth 显示任务栏、开始菜单、Win+Tab 任务视图与 Alt+Tab 窗口切换器。保留 Explorer 和 Windows 虚拟桌面。WinRust 的文件管理器和任务管理器按需在单独的进程中运行。
+
+开启媒体功能后，可在搜索框输入“暂停”“播放”“上一首”或“下一首”，也可加上播放器名（如 `pause Spotify`）。输入框支持双击选词、三击全选。
 
 ## 从旧版升级
 

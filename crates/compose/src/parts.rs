@@ -147,6 +147,11 @@ pub struct Wave {
     pub visual: ShapeVisual,
     props: CompositionPropertySet,
     shapes: Vec<CompositionSpriteShape>,
+    /// Where each bar was last sent.
+    told: Cell<[f32; 5]>,
+    /// The way of a bar over `by` to `to`. Made once: it is needed all the time while music plays.
+    way: ScalarKeyFrameAnimation,
+    time: Cell<Duration>,
 }
 const BAR: [&HSTRING; 5] = [h!("a"), h!("b"), h!("c"), h!("d"), h!("e")];
 
@@ -175,7 +180,11 @@ impl Wave {
             visual.Shapes()?.Append(&s)?;
             shapes.push(s);
         }
-        let w = Wave { visual, props, shapes };
+        let way = c.CreateScalarKeyFrameAnimation()?;
+        let line = c.CreateLinearEasingFunction()?;
+        way.InsertExpressionKeyFrameWithEasingFunction(0.5, h!("by"), &line)?;
+        way.InsertExpressionKeyFrameWithEasingFunction(1.0, h!("to"), &line)?;
+        let w = Wave { visual, props, shapes, told: Cell::new([0.0; 5]), way, time: Cell::default() };
         w.color(gfx, col)?;
         Ok(w)
     }
@@ -183,15 +192,27 @@ impl Wave {
         let b = gfx.compositor.CreateColorBrushWithColor(ui_color(col))?;
         self.shapes.iter().try_for_each(|s| s.SetFillBrush(&b))
     }
-    /// Loudness of each bar, 0–1; it is reached in `time`.
-    pub fn set(&self, levels: &[f32; 5], time: Duration) -> Result<()> {
-        let c = self.props.Compositor()?;
-        for (n, v) in BAR.iter().zip(levels) {
-            let a = c.CreateScalarKeyFrameAnimation()?;
-            a.InsertKeyFrameWithEasingFunction(1.0, v.clamp(0.0, 1.0), &c.CreateLinearEasingFunction()?)?;
-            a.SetDuration(span(time))?;
-            self.props.StartAnimation(n, &a)?;
+    /// Loudness of each bar, 0–1, after half of the time and at its end.
+    pub fn set(&self, levels: &[[f32; 5]; 2], time: Duration) -> Result<()> {
+        // Less than half a pixel is not to be seen.
+        let mut told = self.told.get();
+        let far = |was: f32, v: f32| (was - v).abs() > 0.02 || v == 0.0 && was != 0.0;
+        if !levels.iter().any(|l| told.iter().zip(l).any(|(w, v)| far(*w, *v))) {
+            return Ok(());
         }
+        if self.time.replace(time) != time {
+            self.way.SetDuration(span(time))?;
+        }
+        for (((n, by), v), was) in BAR.iter().zip(&levels[0]).zip(&levels[1]).zip(&mut told) {
+            if !far(*was, *by) && !far(*was, *v) {
+                continue;
+            }
+            *was = *v;
+            self.way.SetScalarParameter(h!("by"), by.clamp(0.0, 1.0))?;
+            self.way.SetScalarParameter(h!("to"), v.clamp(0.0, 1.0))?;
+            self.props.StartAnimation(n, &self.way)?;
+        }
+        self.told.set(told);
         Ok(())
     }
 }

@@ -392,6 +392,7 @@ pub struct App {
     unpainted: u32,
     /// What the pill of an upright bar has said last, see `State::pill_news`.
     told: Option<String>,
+    pub text_click: Option<(Field, isize, Instant, i32, i32, u8)>,
     pub tray_click: Option<(usize, Instant)>,
     pub tray_hover: tray::Hover,
     /// Apps being started, how many windows each had before, and how many hops are left.
@@ -576,6 +577,7 @@ impl App {
             failed: 0,
             unpainted: 0,
             told: None,
+            text_click: None,
             tray_click: None,
             tray_hover: Default::default(),
             starting: vec![],
@@ -921,7 +923,7 @@ impl App {
                 self.st.levels = [0.0; os::audio::BANDS];
                 let time = if self.motion.reduced { Duration::from_millis(1) } else { Duration::from_millis(250) };
                 for s in &self.screens {
-                    s.levels(&[0.0; 5], time);
+                    s.levels(&[[0.0; 5]; 2], time);
                 }
             }
         }
@@ -1616,7 +1618,12 @@ impl App {
             }
         }
         st.silent = t.as_ref().filter(|t| !t.playing).map(|_| st.silent.unwrap_or_else(Instant::now));
+        let changed = st.track.as_ref().map(|t| (&t.app, t.source, &t.title, &t.artist)) != t.as_ref().map(|t| (&t.app, t.source, &t.title, &t.artist));
         st.track = t;
+        if changed {
+            self.refresh_search();
+            self.dirty |= topic::SEARCH;
+        }
         self.dirty |= topic::MEDIA;
         self.lyrics();
         if self.st.track.is_none() && self.panel() == Some(&What::Player) {
@@ -1635,7 +1642,8 @@ impl App {
             }
             Msg::Players(players) => {
                 st.players = players;
-                self.dirty |= topic::PLAYERS;
+                self.refresh_search();
+                self.dirty |= topic::PLAYERS | topic::SEARCH;
             }
             Msg::Track(t) => {
                 if st.between_songs(t.as_ref(), self.shown.panel.is_some() || st.keys.is_some()) {
@@ -1662,10 +1670,10 @@ impl App {
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
                 let Some(v) = active_levels(self.listening.is_some(), playing, v) else { return };
-                st.levels = v;
-                let flat = v == [0.0; os::audio::BANDS];
+                st.levels = v[1];
+                let flat = v[1] == [0.0; os::audio::BANDS];
                 for s in self.screens.iter().filter(|s| flat || s.has_wave()) {
-                    s.levels(&v, Duration::from_millis(60));
+                    s.levels(&v, Duration::from_millis(80));
                 }
             }
             Msg::Sound(mut s) => {
@@ -4221,7 +4229,7 @@ fn pending_win_e(since: Option<Duration>, query: &str) -> bool {
     query.is_empty() && since.is_some_and(|d| d < Duration::from_millis(1500))
 }
 
-fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BANDS]) -> Option<[f32; os::audio::BANDS]> {
+fn active_levels(listening: bool, playing: bool, incoming: os::audio::Levels) -> Option<os::audio::Levels> {
     (listening && playing).then_some(incoming)
 }
 
@@ -4297,7 +4305,7 @@ mod tests {
     }
     #[test]
     fn stale_levels_after_pause_are_ignored() {
-        let live = [0.7, 0.5, 0.9, 0.4, 0.6];
+        let live = [[0.7, 0.5, 0.9, 0.4, 0.6]; 2];
         assert_eq!(active_levels(true, true, live), Some(live));
         assert_eq!(active_levels(false, false, live), None);
         assert_eq!(active_levels(true, false, live), None);

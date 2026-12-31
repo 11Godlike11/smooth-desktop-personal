@@ -204,6 +204,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
         }
     }
+    v.extend(players(st, q));
     // "Windows recovery" is the page "Recovery", while "Windows Update" has it in its name.
     let bare = q.get(..8).filter(|w| w.eq_ignore_ascii_case("windows ")).map(|w| q[w.len()..].trim_start());
     for (name, also, url, glyph) in PAGES {
@@ -248,6 +249,39 @@ pub fn habit(h: &Hit) -> Option<&str> {
         _ => None,
     }
 }
+/// What can be done with everything that plays, or could. The one in the pill comes first.
+fn players(st: &State, q: &str) -> Vec<Hit> {
+    use smooth_platform::media::{Button, Cmd};
+    if !st.cfg.home.media {
+        return vec![];
+    }
+    let now = st.track.as_ref();
+    let current = now.and_then(|t| {
+        t.source.filter(|_| t.sources == st.players.len())
+            .and_then(|i| st.players.get(i)).filter(|p| p.app == t.app)
+            .or_else(|| st.players.iter().find(|p| p.app == t.app && p.playing == t.playing))
+            .or_else(|| st.players.iter().find(|p| p.app == t.app))
+    }).map(|p| p.key);
+    let mut v = vec![];
+    for p in &st.players {
+        let first = current == Some(p.key);
+        let app = crate::views::home::player_name(st, &p.app);
+        let song = now.filter(|_| first).map(|t| if t.artist.is_empty() { t.title.clone() } else { format!("{} – {}", t.title, t.artist) });
+        for (can, word, glyph, button) in [
+            (p.can_play_pause && p.playing, "Pause", g::PAUSE, Button::Pause),
+            (p.can_play_pause && !p.playing, "Play", g::PLAY, Button::Play),
+            (p.can_next, "Next", g::NEXT, Button::Next),
+            (p.can_prev, "Previous", g::PREV, Button::Previous),
+        ] {
+            let title = format!("{}: {}", tr(word), song.as_ref().unwrap_or(&app));
+            let score = [tr(word), word].iter().flat_map(|w| [search::score(q, w), search::score(q, &format!("{w} {app}"))]).flatten().max();
+            if let Some(s) = score.filter(|_| can) {
+                v.push(hit(&title, &app, IconRef::Glyph(glyph), tr("Music"), Act::Media(Cmd::Preview(p.key, button)), s + if first { 60 } else { 45 }));
+            }
+        }
+    }
+    v
+}
 pub fn sort(v: &mut [Hit]) {
     v.sort_by(|a, b| b.score.cmp(&a.score).then(a.title.len().cmp(&b.title.len())));
 }
@@ -269,6 +303,21 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
+    }
+    #[test]
+    fn music_is_told_what_to_do() {
+        use smooth_platform::media::{Button, Cmd, Player};
+        let mut st = state();
+        let player = |key, app: &str, playing| Player { key, app: app.into(), playing, can_play_pause: true, can_prev: true, can_next: true };
+        st.players = vec![player(1, "Chrome", true), player(2, "Spotify", true), player(3, "Notepad", false)];
+        let asked = |st: &State, q: &str| results(st, q).into_iter().filter_map(|h| if let Act::Media(Cmd::Preview(k, b)) = h.act { Some((k, b)) } else { None }).collect::<Vec<_>>();
+        assert_eq!(asked(&st, "pause"), [(1, Button::Pause), (2, Button::Pause)], "both that play");
+        assert_eq!(asked(&st, "pause spot")[0], (2, Button::Pause));
+        assert_eq!(asked(&st, "play")[0], (3, Button::Play));
+        assert!(matches!(results(&st, "next")[0].act, Act::Media(_)));
+        st.track = Some(smooth_platform::media::Track { app: "Spotify".into(), title: "Song".into(), artist: "Band".into(), cover: None, playing: true, position: 0.0, duration: 0.0, at: std::time::Instant::now(), can_next: true, can_prev: true, can_seek: false, source: None, sources: 3 });
+        assert_eq!(asked(&st, "pause")[0], (2, Button::Pause), "the one in the pill comes first");
+        assert_eq!(results(&st, "pause")[0].title, "Pause: Song – Band");
     }
     #[test]
     fn the_obvious_answer_comes_first() {

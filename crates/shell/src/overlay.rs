@@ -1363,7 +1363,7 @@ impl Overlay {
         let _ = self.lens.follow(self.edge.turn((x - r.x, y - r.y)).0 * self.scale);
     }
 
-    pub fn levels(&self, v: &[f32; 5], time: Duration) {
+    pub fn levels(&self, v: &[[f32; 5]; 2], time: Duration) {
         for (_, s) in &self.bar {
             s.page.levels(v, time);
         }

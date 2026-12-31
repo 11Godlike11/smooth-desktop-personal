@@ -48,7 +48,7 @@ pub enum Grab {
     },
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
-    Text(Field, Slot),
+    Text(Field, Slot, bool),
     /// A list by the mark at its edge, and how far down the mark.
     Scroll(Slot, f32),
     /// An app being moved along the bar, by its picture.
@@ -281,9 +281,11 @@ impl App {
                 let (s, r, thick) = (s.clone(), *r, *thick);
                 self.slide(&s, r, thick, x);
             }
-            Grab::Text(f, slot) => {
+            Grab::Text(f, slot, letters) => {
                 let (f, slot) = (*f, *slot);
-                self.place_caret(n, slot, f, x, true);
+                if *letters {
+                    self.place_caret(n, slot, f, x, true);
+                }
             }
             Grab::Scroll(slot, d) => {
                 let (slot, d) = (*slot, *d);
@@ -646,6 +648,7 @@ impl App {
 
     fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
+        let prior_text = self.text_click.take();
         self.dropping = false;
         if matches!(self.grab, Grab::Window | Grab::Tray | Grab::Start { .. } | Grab::Island(..) | Grab::App(..)) {
             // Any other button means "never mind".
@@ -762,8 +765,24 @@ impl App {
             }
             (Act::Field(f), Button::Left) => {
                 self.set_field(Some(*f));
-                self.place_caret(n, slot, *f, x, win::held(VK_SHIFT));
-                Grab::Text(*f, slot)
+                let shift = win::held(VK_SHIFT);
+                self.place_caret(n, slot, *f, x, shift);
+                let clicks = prior_text
+                    .filter(|c| !shift && c.0 == *f && c.1 == h && c.2.elapsed() < smooth_platform::tray::double_click_time()
+                        && c.3.abs_diff(sx) < 5 && c.4.abs_diff(sy) < 5)
+                    .map_or(1, |c| c.5 % 3 + 1);
+                if !shift {
+                    self.text_click = Some((*f, h, Instant::now(), sx, sy, clicks));
+                }
+                let masked = self.st.masked(*f);
+                if let Some(t) = self.st.drafts.get_mut(f).filter(|_| clicks > 1) {
+                    if clicks == 2 && !masked {
+                        t.select_word(t.caret);
+                    } else {
+                        t.select_all();
+                    }
+                }
+                Grab::Text(*f, slot, clicks == 1)
             }
             _ => {
                 if button == Button::Left && matches!(slot, Slot::Bar(_)) {
