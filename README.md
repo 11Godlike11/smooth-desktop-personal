@@ -1,6 +1,6 @@
 # Smooth Desktop Personal
 
-Windows 11 x64 自用版 · 1.1.3 · 2026-12-30
+Windows 11 x64 自用版 · 1.1.4 · 2026-12-31
 
 用 Smooth 显示任务栏、开始菜单、Win+Tab 任务视图与 Alt+Tab 窗口切换器。保留 Explorer 和 Windows 虚拟桌面。WinRust 的文件管理器和任务管理器按需在单独的进程中运行。
 
@@ -17,7 +17,7 @@ Windows 11 x64 自用版 · 1.1.3 · 2026-12-30
 - **底板**　在“设置 → 任务栏”选择“任务栏底板 → 始终”，打开“保留独立胶囊”。整条底板填满胶囊之间和屏幕边缘的空隙。只想在窗口最大化时铺满，可以选“窗口最大化时”。真正全屏的游戏和视频仍可覆盖任务栏。
 - **排序**　关闭“锁定布局”，直接按住 Win 徽标拖到左、中、右任一区域，看到落点轮廓后松手。无需按 Shift。也可在“设置 → 任务栏组件 → ‘开始’按钮”指定区域。拖应用图标可排列应用，按住 Shift 再拖图标可移动整个胶囊。未固定的应用也能记住相对位置，关闭后不占空位。
 - **开始菜单**　在“设置 → 开始和搜索”直接点选徽标。可选 Windows 11、Windows 10、单色方格、Smooth 或本地图片。再点一次已选的图片可换图。使用内置开始菜单时，点击徽标会从它的位置向任务栏外展开，关闭时收回原位。应用图标和通用胶囊保持可见。右键点击徽标仍打开系统快捷菜单。单按 Win 键可单独选择展开位置。若启用了“使用 Windows 的‘开始’菜单”，请先关闭它。
-- **时间和日期**　在“设置 → 任务栏组件 → 时钟和状态”选字号和字重。时间格式可填 `HH:mm`、`HH:mm:ss` 或 `tt h:mm`。将日期设为“自定义日期”后可填 `yyyy-MM-dd ddd` 或 `M月d日 dddd`。横向任务栏同时显示两项时可以改成双行或交换顺序。
+- **时间和日期**　在“设置 → 任务栏组件 → 时钟和状态”选字号和字重。时间格式可填 `HH:mm`、`HH:mm:ss` 或 `tt h:mm`。将日期设为“自定义日期”后可填 `yyyy-MM-dd ddd` 或 `M月d日 dddd`。横向任务栏同时显示两项时可以改成双行或交换顺序。“单击时钟时打开”可选主页或日历。两者都跟随时钟所在的状态胶囊，点击通用胶囊仍从原位展开。
 - **电表组件**　在“设置 → 任务栏组件”或“设置 → 天气和账户”中启用“电表”，可填电表蓝牙 MAC/表号直接由 Smooth 原生蓝牙独立抄表（支持选填米家温湿度计 MiBeacon 被动监听），也可填本地或 Tailscale 服务地址远程查看。任务栏实时显示剩余电量与功率，点击展开 24 小时功率曲线、预计可用时长、室内温湿度及快捷抄表/充值入口。
 
 ## 初次启动
@@ -33,7 +33,7 @@ Windows 11 x64 自用版 · 1.1.3 · 2026-12-30
 | Win+Ctrl+D | 新建桌面 |
 | Win+Ctrl+← / → | 切换桌面 |
 | Win+Ctrl+F4 | 关闭当前桌面 |
-| Win+E | WinRust 文件管理器 |
+| Win+E | WinRust 文件管理器。在文件列表中键入名称前缀定位，Backspace 后退，Alt+↑ 返回上级目录，Ctrl+F 搜索 |
 | Ctrl+Shift+Esc | WinRust 任务管理器 |
 | Alt+Space | 快速搜索 |
 | Alt+Tab | Smooth 窗口切换器 |
@@ -84,7 +84,7 @@ cargo test --locked -p smooth-shell --bin smooth-desktop views::find::tests
 
 也可在 Linux 上使用 Rust stable 的 `x86_64-pc-windows-gnu` 目标与 MinGW-w64 交叉编译，命令为 `cargo build --locked --release --target x86_64-pc-windows-gnu -p smooth-shell`。交叉编译需配置对应链接器及 windres。区分大小写的主机可在链接器搜索目录为 SDK 导入库 WebView2Loader.dll.lib 提供 libWebView2Loader.dll.a 别名。将输出改名为 SmoothDesktopPersonal.exe，GNU 包需要将锁定依赖 webview2-com-sys 的 x64/WebView2Loader.dll 放在可执行文件旁。
 
-- 基于 [laroping/smooth-desktop 1.0.5](https://github.com/laroping/smooth-desktop/tree/e3cefb2466ba627ae9bba0f3cc77e50e494a1e74)，修改日期 2026-12-30。
+- 基于 [laroping/smooth-desktop 1.0.5](https://github.com/laroping/smooth-desktop/tree/9b5fa6a324064f4b096a4f945b89af17038768d1)，WinRust 工具同步至 [Smooth Desktop 1.0.6](https://github.com/laroping/smooth-desktop/tree/f39a825f9e8fce3bef0362cb419dac397f21f068)，修改日期 2026-12-31。
 - 桌面栏及核心同步到 [fursonek/smooth 0.7.1](https://github.com/fursonek/smooth/tree/0b93af734ee2cc3ff02f89d10e24eb874bd22107)，保留 WinRust 工具集成和自用改动。项目沿用 [GPL 3.0](LICENSE)。
 - 文件管理器、任务管理器及共用模块源自 [WinRust](https://github.com/HuhDept/WinRust)，© 2026 Lemxy，修改后继续保留 [MIT 和 Apache-2.0 许可](licenses/winrust/)。
 - WebView2Loader.dll 为 Microsoft WebView2 SDK 的 x64 加载器。网页和 PDF 预览还需系统中的 WebView2 Runtime。
