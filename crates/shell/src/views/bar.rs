@@ -10,7 +10,6 @@ use smooth_core::config::{Ai, AtRest, Bar, BatteryLook, Count, DateShows, Desks,
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
-use smooth_core::stash::StashKind;
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::Cmd;
@@ -19,7 +18,7 @@ use smooth_platform::tray::Pace;
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
-/// Depth of the reserved pill slot. Notifications can grow beyond this.
+/// Depth of the reserved pill slot.
 pub fn pill_h(st: &State) -> f32 {
     if st.cfg.bar.same_height { H } else { PILL_H }
 }
@@ -49,11 +48,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     /// An island that runs down is as wide as others are high, so texts have a line each.
     fn new<'u>(ui: Option<&'u mut Ui<'a, 'p>>, sh: &'u Shared, st: &State, ctx: Ctx, i: Island) -> Flow<'u, 'a, 'p> {
         let down = st.cfg.bar.edge.upright() && (i != Island::Pill || !st.pill_lies(ctx.monitor));
-        let h = match i {
-            Island::Pill if down => pill_h(st),
-            Island::Pill => pill_height(st, ctx.monitor),
-            _ => H,
-        };
+        let h = if i == Island::Pill { pill_h(st) } else { H };
         Flow { ui, sh, c: st.pal, x: 0.0, h, down }
     }
     fn size(&self) -> (f32, f32) {
@@ -128,12 +123,6 @@ pub fn pill_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
     pill(&mut f, st, ctx);
     f.x.ceil()
 }
-pub fn pill_height(st: &State, monitor: isize) -> f32 {
-    match st.pill(monitor) {
-        Pill::Toast => 62.0,
-        _ => pill_h(st),
-    }
-}
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx) = (ui.st, ui.ctx);
     let (sh, upright) = (ui.p.shared(), st.cfg.bar.edge.upright());
@@ -142,12 +131,10 @@ pub fn draw(ui: &mut Ui, i: Island) {
         // The outer island already has the configured radius.
         let s = ui.spot(a, &whole.0, 0.0, whole.1);
         s.glow = Some(super::radius(st, &What::Island(i), (a.w, a.h)));
-        let toast = st.toast.as_ref().filter(|_| i == Island::Pill && st.pill(ctx.monitor) == Pill::Toast);
-        s.alt = toast.and_then(|t| super::note::about(st, &t.note, t.to == To::Flash)).unwrap_or(Act::Open(What::Menu(Menu::Bar)));
+        s.alt = Act::Open(What::Menu(Menu::Bar));
         s.detail = detail(st, i, ctx.monitor);
         s.take = match st.pill(ctx.monitor) {
             Pill::Shot if i == Island::Pill => st.shot.map(|s| s.id),
-            Pill::Toast if i == Island::Pill => offered(st),
             _ => None,
         };
         s.tip = match i {
@@ -194,12 +181,6 @@ fn gpu(st: &State) -> (Option<&Gpu>, GpuShows) {
     let g = st.stats.gpus.first();
     (g, if g.is_some_and(|g| g.celsius.is_none()) && st.cfg.bar.gpu == GpuShows::Temperature { GpuShows::Load } else { st.cfg.bar.gpu })
 }
-/// The downloaded file the pill tells about, in the list of what was copied.
-pub fn offered(st: &State) -> Option<u64> {
-    let To::File(p) = &st.toast.as_ref()?.to else { return None };
-    st.stash.items.iter().find(|i| matches!(&i.kind, StashKind::Files(f) if f[..] == [p.clone()])).map(|i| i.id)
-}
-
 /// What an island says, in words.
 fn detail(st: &State, i: Island, monitor: isize) -> String {
     let s = &st.stats;
@@ -245,7 +226,6 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill(monitor) {
-            Pill::Toast => super::note::whole(st.toast.as_ref()?),
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (pair(&a.title, doing(a.phase)), Act::Agent(a.id.clone())),
                 [a, ..] if a.by != Maker::T3 => (a.by.name().into(), Act::Agent(a.id.clone())),
@@ -1519,34 +1499,6 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             });
             f.gap(8.0);
         }
-        Pill::Toast => {
-            let Some(t @ Toast { note: n, to, .. }) = &st.toast else { return };
-            let file = if let To::File(p) = to { Some(p) } else { None };
-            f.gap(16.0);
-            f.add(32.0, |ui, r| super::note::face(ui, t, r));
-            f.gap(13.0);
-            let body = n.body.replace('\n', " · ");
-            let site = n.source.as_ref().map_or(0.0, |s| (f.sh.measure(s, 11.5, 400, None).0 + 10.0).min(165.0));
-            let w = (f.sh.measure(&n.title, 13.5, 600, None).0 + site).max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
-            f.add(w, |ui, r| {
-                ui.headline(if n.title.is_empty() { &n.app } else { &n.title }, n.source.as_deref(), rect(r.x, 11.0, r.w, 20.0), 13.5);
-                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
-            });
-            f.gap(8.0);
-            if let Some(p) = file {
-                f.add(30.0, |ui, r| {
-                    ui.icon_button(r.center(28.0, 28.0), g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()));
-                });
-            }
-            if let Some((label, name, act, w)) = super::note::extra(f.sh, t) {
-                f.add(w, |ui, r| ui.button(r.center(w, 28.0), None, &label, Kind::Normal, act).label = name.into());
-                f.gap(6.0);
-            }
-            f.add(30.0, |ui, r| {
-                ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
-            });
-            f.gap(12.0);
-        }
         Pill::Shot => {
             let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_place(st)?))) else { return };
             f.gap(place.x);
@@ -1733,10 +1685,6 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
             f.text(&if min > 0 { min.to_string() } else { tr("now").to_string() }, 13.0, 600, c.text);
             f.text(if min > 0 { tr("min") } else { "" }, 10.5, 400, c.dim);
             f.gap(8.0);
-        }
-        Pill::Toast => {
-            let Some(t) = &st.toast else { return };
-            f.add(pill_h(st), |ui, r| super::note::face(ui, t, r));
         }
         Pill::Volume => level(f, volume_glyph(st), st.louder.as_ref().map_or(if st.sound.muted { 0.0 } else { st.sound.volume }, |l| l.1)),
         Pill::Light => level(f, g::SUN, st.light.map_or(0.0, |l| l.0)),

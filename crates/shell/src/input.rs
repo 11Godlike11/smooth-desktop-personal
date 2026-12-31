@@ -35,6 +35,8 @@ pub enum Grab {
         label: String,
         /// The window it is about. Two can have the same title.
         window: Option<isize>,
+        /// Close and action buttons share their labels across different cards.
+        note: Option<Box<smooth_platform::notify::Note>>,
         button: Button,
         /// Whether Shift was held.
         shift: bool,
@@ -775,7 +777,8 @@ impl App {
                     Act::StartTile(tile) => Some(tile.clone()),
                     _ => None,
                 };
-                Grab::Press { win: h, slot, place, label: spot.label.clone(), window: window_of(&spot.act), button, shift: win::held(VK_SHIFT), x, y, drag, pin, take: spot.take }
+                let note = self.st.toast.as_ref().filter(|_| slot == Slot::Note).map(|t| Box::new(t.note.clone()));
+                Grab::Press { win: h, slot, place, label: spot.label.clone(), window: window_of(&spot.act), note, button, shift: win::held(VK_SHIFT), x, y, drag, pin, take: spot.take }
             }
         };
     }
@@ -823,12 +826,15 @@ impl App {
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
-            Grab::Press { win, slot, place, label, window, button: b, shift, pin, .. } if win == h && b == button => {
+            Grab::Press { win, slot, place, label, window, note, button: b, shift, pin, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
                 let hit = self.screens[n].hit(&self.st, x, y);
                 let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
                 // The page may have changed in the meantime; then this is a different button.
+                if slot == Slot::Note && note.as_deref() != self.st.toast.as_ref().map(|t| &t.note) {
+                    return;
+                }
                 if hit != Some((slot, Some(place))) || spot.label != label || window_of(&spot.act) != window {
                     return;
                 }

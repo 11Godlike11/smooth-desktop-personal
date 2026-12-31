@@ -584,7 +584,6 @@ pub enum Pill {
     Light,
     /// Something small that has just changed.
     Hint,
-    Toast,
     Shot,
     Code,
     Timer,
@@ -1361,8 +1360,17 @@ impl State {
     }
     /// The corner of that screen that has a card for the newest notification now.
     pub fn card(&self, monitor: isize) -> Option<Corner> {
-        let there = self.tells(monitor) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now());
-        Some(self.cfg.alerts.card).filter(|c| there && *c != Corner::Off)
+        let t = self.toast.as_ref()?;
+        // Only app banners respect the app notification switch. Our own
+        // reminders, timers and updates must still be reachable.
+        let external = matches!(t.to, To::Flash | To::File(_)) || (t.to == To::Sender && (t.note.id != 0 || !t.note.aumid.is_empty() || t.note.tray.is_some()));
+        if !self.tells(monitor) || t.until <= Instant::now() || t.note.asks || (external && !self.cfg.alerts.in_pill) {
+            return None;
+        }
+        Some(match self.cfg.alerts.card {
+            Corner::Off => Corner::BottomRight,
+            corner => corner,
+        })
     }
     /// What the pill of that screen shows.
     pub fn pill(&self, monitor: isize) -> Pill {
@@ -1382,13 +1390,8 @@ impl State {
     /// What it shows when that moment is over.
     pub fn pill_below(&self, monitor: isize) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && self.tells(monitor) && self.cfg.alerts.card == Corner::Off);
-        let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
-        if shot.is_some() && shot > toast {
-            // Of these two whichever came last.
+        if self.shot.is_some_and(|s| s.until > now) {
             Pill::Shot
-        } else if toast.is_some() {
-            Pill::Toast
         } else if self.tells(monitor) && self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
         } else if self.music().is_some() && self.song_until.is_some_and(|t| t > now) {
@@ -1740,15 +1743,30 @@ pub mod tests {
         assert!(Timer { ends: Instant::now(), ..Timer::new(60, false) }.over());
     }
     #[test]
-    fn news_is_in_the_pill_or_on_a_card() {
+    fn notification_card_never_occupies_home_or_replaces_a_screenshot() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let note = os::notify::Note { id: 1, app: "a".into(), aumid: String::new(), title: "b".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
         st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
-        assert!(st.pill(1) == Pill::Toast && st.card(1).is_none());
+        assert_eq!((st.pill(1), st.card(1)), (Pill::Idle, Some(Corner::BottomRight)));
+        st.cfg.alerts.card = Corner::Off;
+        st.cfg.pill.at_rest = AtRest::Nothing;
+        assert!(st.pill_away(1) && st.card(1) == Some(Corner::BottomRight));
+        st.shot = Some(Shot { id: 1, until: Instant::now() + Duration::from_secs(10), away: false });
+        assert_eq!((st.pill(1), st.card(1)), (Pill::Shot, Some(Corner::BottomRight)));
+        st.shot = None;
         st.cfg.alerts.card = Corner::TopRight;
         assert!(st.pill(1) == Pill::Idle && st.card(1) == Some(Corner::TopRight));
         st.told_on = Some(2);
         assert_eq!([st.card(1), st.card(2)], [None, Some(Corner::TopRight)]);
+        st.toast.as_mut().unwrap().note.asks = true;
+        assert_eq!(st.card(2), None);
+        st.toast.as_mut().unwrap().note.asks = false;
+        st.cfg.alerts.in_pill = false;
+        assert_eq!(st.card(2), None);
+        st.toast.as_mut().unwrap().to = To::Timer(false);
+        assert_eq!(st.card(2), Some(Corner::TopRight));
+        st.toast.as_mut().unwrap().until = Instant::now();
+        assert_eq!(st.card(2), None);
     }
     pub fn track(app: &str, playing: bool) -> os::media::Track {
         let (title, artist) = ("Northern Lights".into(), "The Quiet Hours".into());

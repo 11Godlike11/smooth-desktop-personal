@@ -702,11 +702,16 @@ fn hiding(l: &mut List, now: Hide, set: impl Fn(Hide) -> Change) {
     let items = [(tr("Never"), Hide::Never), (tr("When in the way"), Hide::Covered), (tr("Always"), Hide::Always)];
     l.pick(tr("Hide by itself"), tr("Touch the screen edge to bring it back"), &items.map(|(name, h)| (name, now == h, set(h))));
 }
+// Keep the upstream catalog keys for languages with translated hints.
+fn card_hint(key: &'static str, en: &'static str) -> &'static str {
+    if smooth_core::i18n::language_code() == "en" { en } else { tr(key) }
+}
+
 fn hiding_note(l: &mut List, now: Hide) {
     match now {
         Hide::Never => {}
-        Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
-        Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
+        Hide::Covered => l.note(card_hint("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.", "The bar hides when a window reaches it. Notification cards stay separate.")),
+        Hide::Always => l.note(card_hint("The pill still comes out for notifications, codes and the volume.", "Notification cards can appear while the bar is hidden.")),
     }
 }
 
@@ -759,7 +764,7 @@ fn bar(l: &mut List) {
     if cfg.bar.backing != Backing::Off {
         l.toggle(tr("Keep individual capsules"), tr("Opaque background under the capsules"), cfg.bar.separate_capsules, |c| c.bar.separate_capsules ^= true);
     }
-    l.toggle(tr("Same height for all islands"), tr("Keep extra space for notifications"), cfg.bar.same_height, |c| c.bar.same_height ^= true);
+    l.toggle(tr("Same height for all islands"), "", cfg.bar.same_height, |c| c.bar.same_height ^= true);
     l.toggle(tr("Lock the layout"), tr("Islands and apps stay where they are"), cfg.bar.locked, |c| c.bar.locked ^= true);
     l.button(tr("Reset the layout"), tr("The islands you see at the start come back to their places"), tr("Reset"), Act::Set(Rc::new(|c| c.bar.reset_layout())));
     l.note(tr("Open panels without moving the icons on the bar"));
@@ -968,7 +973,7 @@ fn pill(l: &mut List) {
     let rests = at_rest();
     let widest = rests.iter().map(|r| l.ui.p.measure(r.1, 13.0, 600)).fold(0.0, f32::max);
     let label = rests.iter().find(|r| r.0 == cfg.pill.at_rest).map_or("", |r| r.1);
-    let about = if cfg.pill.at_rest == AtRest::Nothing { tr("It comes back for music, timers and notifications") } else { tr("What it shows while nothing is going on") };
+    let about = tr("What it shows while nothing is going on");
     l.select(tr("The pill at rest"), about, label, widest, Menu::AtRest);
     match cfg.pill.at_rest {
         AtRest::Words => l.field(tr("Your own words"), tr("Without any, it greets you"), Field::Words, &super::bar::greeting(st)),
@@ -1245,10 +1250,26 @@ fn alerts(l: &mut List) {
     l.section(tr("Notifications"));
     l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
     l.toggle(tr("Quiet while the screen is shared"), tr("Or recorded, or shown the same by a projector"), cfg.alerts.quiet_shared, |c| c.alerts.quiet_shared ^= true);
-    let places = [(tr("Off"), None), (tr("Pill"), Some(Corner::Off)), ("↖", Some(Corner::TopLeft)), ("↗", Some(Corner::TopRight)), ("↙", Some(Corner::BottomLeft)), ("↘", Some(Corner::BottomRight))];
+    let places = [(tr("Off"), None), ("↖", Some(Corner::TopLeft)), ("↗", Some(Corner::TopRight)), ("↙", Some(Corner::BottomLeft)), ("↘", Some(Corner::BottomRight))];
     let place = cfg.alerts.in_pill.then_some(cfg.alerts.card);
-    let set = |p: Option<Corner>| Rc::new(move |c: &mut Config| (c.alerts.in_pill, c.alerts.card) = (p.is_some(), p.unwrap_or(Corner::Off))) as Change;
-    l.pick(tr("Show new ones"), tr("In the pill or in a corner of the screen"), &places.map(|(name, p)| (name, p == place, set(p))));
+    let set = |p: Option<Corner>| {
+        Rc::new(move |c: &mut Config| {
+            c.alerts.in_pill = p.is_some();
+            if let Some(corner) = p {
+                c.alerts.card = corner;
+            }
+        }) as Change
+    };
+    let where_to = match smooth_core::i18n::language_code() {
+        "zh-cn" => "独立卡片，显示在任务栏外",
+        "zh-tw" => "獨立卡片，顯示在工作列外",
+        "en" => "Separate card outside the taskbar",
+        _ => tr("Place on the screen"),
+    };
+    l.pick(tr("Show new ones"), where_to, &places.map(|(name, p)| (name, p == place, set(p))));
+    if cfg.alerts.in_pill {
+        l.toggle(tr("Hide the banners of Windows"), tr("Except for calls, alarms and reminders, which have buttons"), cfg.alerts.only_ours, |c| c.alerts.only_ours ^= true);
+    }
     if cfg.bar.all_screens {
         l.pick(tr("On which screen"), "", picks!(cfg.alerts.screen, alerts.screen; tr("All screens") => TellOn::All, tr("Main screen") => TellOn::Main, tr("The one in use") => TellOn::Used));
     }
@@ -1256,18 +1277,18 @@ fn alerts(l: &mut List) {
     l.toggle(tr("Over full screen"), tr("New ones and login codes also show over a video or a game"), cfg.alerts.over_full, |c| c.alerts.over_full ^= true);
     l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
     l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
-    l.toggle(tr("Downloads"), tr("A file waits in the pill once it is complete, to be opened or dragged away"), cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
+    l.toggle(tr("Downloads"), card_hint("A file waits in the pill once it is complete, to be opened or dragged away", "Open or drag a finished download from its card"), cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
     l.section("T3 Code");
     l.pick(
         tr("Agents"),
-        if st.found.t3.is_some() { tr("The pill tells, a click opens the thread") } else { tr("T3 Code is not on this computer") },
+        if st.found.t3.is_some() { card_hint("The pill tells, a click opens the thread", "Click the notification to open the thread") } else { tr("T3 Code is not on this computer") },
         picks!(cfg.alerts.agents, alerts.agents; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
     );
     if st.found.copilot || cfg.alerts.copilot != Agents::Off {
         l.section("GitHub Copilot");
         l.pick(
             tr("Agents"),
-            tr("The pill tells, a click opens its window"),
+            card_hint("The pill tells, a click opens its window", "Click the notification to open its window"),
             picks!(cfg.alerts.copilot, alerts.copilot; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
         );
     }
@@ -1292,7 +1313,6 @@ fn alerts(l: &mut List) {
         l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
     }
     if cfg.alerts.in_pill {
-        l.toggle(tr("Hide the banners of Windows"), tr("Except for calls, alarms and reminders, which have buttons"), cfg.alerts.only_ours, |c| c.alerts.only_ours ^= true);
         l.toggle(tr("When a window or a tray icon flashes"), tr("Some messengers do nothing else when somebody writes"), cfg.alerts.flashing, |c| c.alerts.flashing ^= true);
     }
 }
@@ -1516,7 +1536,7 @@ fn privacy(l: &mut List) {
     let cfg = &st.cfg;
     l.section(tr("What stays here"));
     l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
-    l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
+    l.note(card_hint("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them.", "Unpinned codes are forgotten when Smooth closes. Notifications are only read for Home, notification cards or login codes."));
     l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
     if cfg.feeds.clipboard {
         l.toggle(tr("Leave out keys and tokens"), tr("Text that looks like an access key or a private key is not remembered"), cfg.feeds.skip_secrets, |c| c.feeds.skip_secrets ^= true);

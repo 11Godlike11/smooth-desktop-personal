@@ -9,7 +9,7 @@ use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Contrast};
-use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize, Zone};
+use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Corner, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize, Zone};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Day, Hour, Sky, Town, Weather};
@@ -543,6 +543,30 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.toast = Some(over(st));
             What::Note
         }
+        "note-driver" | "note-meeting" => {
+            st.cfg.alerts.in_pill = true;
+            st.cfg.alerts.card = Corner::BottomRight;
+            let (app, title, body, to) = if name == "note-meeting" {
+                ("日历", "设计评审", "会议将在 15 分钟后开始。请准备好新版任务栏的交互演示和测试记录。", To::Event(Some("https://example.com/meeting".into())))
+            } else {
+                ("NVIDIA App", "GeForce Game Ready 驱动程序", "Update available", To::Sender)
+            };
+            let note = os::notify::Note {
+                id: 3,
+                app: app.into(),
+                aumid: app.into(),
+                title: title.into(),
+                body: body.into(),
+                at: os::util::now(),
+                face: None,
+                click: None,
+                source: None,
+                tray: None,
+                asks: false,
+            };
+            st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to });
+            What::Note
+        }
         "note" => {
             st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: Instant::now() + Duration::from_secs(60), to: To::Sender });
             What::Note
@@ -643,7 +667,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 if mode == "next" {
                     st.events[0].start = st.now + 720;
                 }
-                What::Island(Island::Pill)
+                if matches!(mode, "over" | "soon" | "toast" | "download") { What::Note } else { What::Island(Island::Pill) }
             }
             _ => return None,
         },
@@ -992,6 +1016,38 @@ fn bar_panels_keep_each_button_in_place() {
     }
 }
 
+#[test]
+fn bar_panels_keep_each_button_in_place_for_notification_cards() {
+    let sh = Gfx::fonts().unwrap();
+    let mut st = crate::ui::tests::state();
+    st.cfg.bar.left.clear();
+    st.cfg.bar.order = vec![Island::Start, Island::Apps, Island::Pill, Island::Status];
+    st.cfg.bar.right.clear();
+    st.tasks = (0..8).map(|n| Task { id: n.to_string(), pinned: true, ..Default::default() }).collect();
+    let mut ctx = Ctx { apps: 0, monitor: 1, w: 1366.0, h: 900.0 };
+    for &edge in Edge::ALL {
+        st.cfg.bar.edge = edge;
+        st.toast = None;
+        let rest = overlay::arrange(&st, &sh, &mut ctx, None, None);
+        assert!(rest.iter().any(|(i, _)| *i == Island::Pill));
+        let count = ctx.apps;
+        for sample in ["note-driver", "note-meeting"] {
+            pick(&mut st, sample).unwrap();
+            for corner in [Corner::BottomRight, Corner::BottomLeft, Corner::TopRight, Corner::TopLeft] {
+                st.cfg.alerts.card = corner;
+                assert_eq!(st.card(ctx.monitor), Some(corner));
+                assert_eq!(overlay::arrange(&st, &sh, &mut ctx, None, None), rest);
+                assert_eq!(ctx.apps, count);
+                let r = layout::corner(&st, ctx, corner, views::size(&st, &sh, ctx, &What::Note));
+                assert!(edge.seat((ctx.w, ctx.h), r).off > layout::strip(&st), "{edge:?} {corner:?}");
+                assert!(r.x > 0.0 && r.y > 0.0 && r.right() < ctx.w && r.bottom() < ctx.h);
+                assert_eq!(r.cx() < ctx.w / 2.0, matches!(corner, Corner::TopLeft | Corner::BottomLeft));
+                assert_eq!(r.cy() < ctx.h / 2.0, matches!(corner, Corner::TopLeft | Corner::TopRight));
+            }
+        }
+    }
+}
+
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: (f32, f32), scale: f32, scroll: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: screen.0, h: screen.1 };
@@ -999,7 +1055,9 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
     let (mut all, mut beside, mut grown) = (vec![], None, None);
     let (w, h) = match list.first() {
         None => {
-            let panel = open.map(|w| Panel { what: w.clone(), monitor: ctx.monitor, from: source(st, sh, ctx, w) });
+            // Cards occupy their own slot, never a taskbar button or an open panel.
+            let card = matches!(open, Some(What::Note));
+            let panel = open.filter(|_| !card).map(|w| Panel { what: w.clone(), monitor: ctx.monitor, from: source(st, sh, ctx, w) });
             grown = panel.as_ref().and_then(|p| {
                 let owner = overlay::grows_from(st, &p.what)?;
                 st.islands_on(ctx.monitor).any(|i| i == owner).then(|| (owner, views::size(st, sh, ctx, &p.what)))
@@ -1009,6 +1067,9 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                 p.from = layout::anchored(st, &p.what, p.from, &all);
                 (overlay::place_of(st, sh, ctx, &p, None), p.what)
             });
+            if card {
+                beside = st.card(ctx.monitor).map(|c| (layout::corner(st, ctx, c, views::size(st, sh, ctx, &What::Note)), What::Note));
+            }
             let far = all.iter().map(|a| a.1).chain(beside.iter().map(|b| b.0)).map(|r| edge.seat(screen, r).far()).fold(90.0, f32::max);
             edge.turn((edge.turn(screen).0, far + 40.0))
         }

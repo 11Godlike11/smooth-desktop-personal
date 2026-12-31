@@ -125,9 +125,15 @@ pub fn floats(st: &State, w: &What) -> bool {
 }
 
 /// Global sheets (including detached Win+V) and live DWM previews have their
-/// own positioning and lifetime. Only bar panels and menus fold into a button.
+/// own positioning and lifetime. Cards use the same clip at a screen corner.
 pub fn folds(st: &State, w: &What) -> bool {
-    (floats(st, w) && !detached_clips(st, w)) || matches!(w, What::StartFolder(_) | What::Menu(_))
+    (floats(st, w) && !detached_clips(st, w)) || matches!(w, What::StartFolder(_) | What::Menu(_) | What::Note)
+}
+
+fn card_anchor(c: Corner) -> (f32, f32) {
+    let x = if matches!(c, Corner::TopLeft | Corner::BottomLeft) { 0.0 } else { 1.0 };
+    let y = if matches!(c, Corner::TopLeft | Corner::TopRight) { 0.0 } else { 1.0 };
+    (x, y)
 }
 
 fn same_panel(a: &What, b: &What) -> bool {
@@ -171,6 +177,9 @@ pub fn arrange(st: &State, sh: &Shared, ctx: &mut Ctx, open: Option<&Panel>, gro
 
 /// Where something goes that is open. `apps`: their island, if its icons get larger under the pointer.
 pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>) -> Rect {
+    if p.what == What::Note {
+        return p.from;
+    }
     let s = views::size(st, sh, ctx, &p.what);
     match &p.what {
         What::Settings(_) => layout::aside(ctx, s, st.settings_at).0,
@@ -184,7 +193,6 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
         w if in_the_middle(w) => layout::middle(ctx, s),
         w if centred(st, w) => views::start::middle(st, ctx, s),
         What::StartFolder(_) => p.from.center(s.0, s.1),
-        What::Note => p.from,
         What::Menu(_) => layout::at(st, ctx, p.from.x, p.from.y, s),
         // Magnified apps reach above the bar.
         What::Tip(_) => {
@@ -685,7 +693,8 @@ impl Overlay {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
-        let card = self.card(st).map(|c| Panel { what: What::Note, monitor: self.m.id, from: layout::corner(st, self.ctx, c, views::size(st, &sh, self.ctx, &What::Note)) });
+        let corner = self.card(st);
+        let card = corner.map(|c| Panel { what: What::Note, monitor: self.m.id, from: layout::corner(st, self.ctx, c, views::size(st, &sh, self.ctx, &What::Note)) });
         // On a screen where its island is left out, a panel floats.
         let owner = |w: &What| grows_from(st, w).filter(|o| st.islands_on(self.m.id).any(|i| i == *o));
         let grown = panel.as_ref().and_then(|p| Some((owner(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
@@ -868,7 +877,7 @@ impl Overlay {
             (&mut self.sheet, sheet, sheet_anchor),
             // It opens to where one reads on.
             (&mut self.menu, menu, (st.rtl as u8 as f32, 0.0)),
-            (&mut self.note, card, (0.5, 0.5)),
+            (&mut self.note, card, corner.map_or((1.0, 1.0), card_anchor)),
             (&mut self.tip, tip, grow),
         ];
         for (slot, want, anchor) in slots {
@@ -876,7 +885,7 @@ impl Overlay {
             // old panel (or its contents) across the desktop to the new one.
             let replace = slot.as_ref().zip(want.as_ref()).is_some_and(|(s, p)| {
                 let (was, next) = (s.glass.is_panel(), folds(st, &p.what));
-                was != next || next && !same_panel(&s.what, &p.what)
+                was != next || next && !same_panel(&s.what, &p.what) || p.what == What::Note && s.glass.anchor() != anchor
             });
             if replace {
                 let old = slot.take().unwrap();
@@ -912,7 +921,7 @@ impl Overlay {
                     let r = rect_of(&p);
                     if folds(st, &p.what) {
                         let mut make = || -> Result<Surface> {
-                            let s = match self.leaving.iter().position(|(s, c)| c.is_none() && s.what == p.what && s.glass.is_panel()) {
+                            let s = match self.leaving.iter().position(|(s, c)| c.is_none() && s.what == p.what && s.glass.is_panel() && (p.what != What::Note || s.glass.anchor() == anchor)) {
                                 Some(i) => {
                                     // Reuse the live visual. Its current progress becomes
                                     // the first frame, even for repeated clicks mid-close.
@@ -923,14 +932,19 @@ impl Overlay {
                                 }
                                 None => Surface::new(&cx, &self.style, size, &p.what, r, anchor)?,
                             };
-                            let (x, y) = pivot(st, &p, r);
+                            let (x, y) = if p.what == What::Note { (r.x + anchor.0 * r.w, r.y + anchor.1 * r.h) } else { pivot(st, &p, r) };
                             let from = if matches!(p.what, What::StartFolder(_)) {
                                 folder_icon.map(|f| f.rect.center_point()).unwrap_or((x * cx.scale, y * cx.scale))
                             } else {
                                 (x * cx.scale, y * cx.scale)
                             };
                             s.unfold(motion, from)?;
-                            self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                            // A card must never cover an open menu or take its clicks.
+                            if p.what == What::Note {
+                                self.panels.Children()?.InsertAtBottom(&s.glass.root)?;
+                            } else {
+                                self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                            }
                             Ok(s)
                         };
                         match make() {
@@ -941,13 +955,7 @@ impl Overlay {
                     }
                     let make = || -> Result<Surface> {
                         let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
-                        // A notification must not cover what somebody has opened.
-                        let all = self.panels.Children()?;
-                        if p.what == What::Note {
-                            all.InsertAtBottom(&s.glass.root)?
-                        } else {
-                            all.InsertAtTop(&s.glass.root)?
-                        }
+                        self.panels.Children()?.InsertAtTop(&s.glass.root)?;
                         Ok(s)
                     };
                     let s = match make() {

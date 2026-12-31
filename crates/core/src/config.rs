@@ -72,7 +72,7 @@ choice!(
     TellOn { All, Main, Used }
 );
 choice!(
-    /// The corner of the screen where notifications have a card of their own, if any.
+    /// The corner for standalone cards. Off is the legacy value for the home pill.
     Corner { Off, TopLeft, TopRight, BottomLeft, BottomRight }
 );
 choice!(
@@ -1092,9 +1092,9 @@ pub struct Alerts {
     pub do_not_disturb: bool,
     /// Quiet while others can see the screen.
     pub quiet_shared: bool,
-    /// New ones show by themselves.
+    /// Enable app notifications. Keep the original TOML key for older profiles.
     pub in_pill: bool,
-    /// On a card there instead of in the pill.
+    /// Cards stay outside the bar, even when the home pill is hidden.
     pub card: Corner,
     /// Keep the banners of Windows off the screen meanwhile.
     pub only_ours: bool,
@@ -1113,7 +1113,7 @@ pub struct Alerts {
     pub opencode: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
-    /// So do files that were downloaded.
+    /// Offer downloaded files on a card.
     pub downloads: bool,
     pub muted: Vec<String>,
     /// Apps whose flashing means nothing. Their notifications still count.
@@ -1405,8 +1405,8 @@ impl Default for Alerts {
             do_not_disturb: false,
             quiet_shared: true,
             in_pill: true,
-            card: Corner::Off,
-            only_ours: false,
+            card: Corner::BottomRight,
+            only_ours: true,
             flashing: false,
             screen: TellOn::All,
             codes: true,
@@ -1562,6 +1562,14 @@ impl Config {
         let size = &mut self.general.size;
         *size = if size.is_finite() { size.clamp(General::SIZE_MIN, General::SIZE_MAX).round() } else { 100.0 };
         self.bar.repair();
+        // Off meant "inside the pill". Map this retired destination only
+        // once. Preserve explicit corners, their banner preference and opt-outs.
+        if self.alerts.card == Corner::Off {
+            self.alerts.card = Corner::BottomRight;
+            if self.alerts.in_pill {
+                self.alerts.only_ours = true;
+            }
+        }
         let mut seen = std::collections::HashSet::new();
         self.quick.tiles.retain(|t| seen.insert(*t));
         self.bar.locked_at.retain(|_, x| self.bar.locked && x.is_finite());
@@ -1925,6 +1933,23 @@ mod tests {
         assert_eq!(Config::given("[bar]\nhide = \"always\"").unwrap().bar.hide, Hide::Always);
     }
 
+    #[test]
+    fn notification_card_migrates_only_the_legacy_pill_destination() {
+        let default = Config::default();
+        assert_eq!(default.alerts.card, Corner::BottomRight);
+        assert!(default.hides_banners());
+        let mut old = Config::parse("[alerts]\nin_pill=true\ncard='off'\nonly_ours=false\nseconds=10\nscreen='used'");
+        assert_eq!((old.alerts.card, old.alerts.seconds, old.alerts.screen), (Corner::BottomRight, 10, TellOn::Used));
+        assert!(old.hides_banners());
+        old.alerts.only_ours = false;
+        let saved = Config::parse(&toml::to_string(&old).unwrap());
+        assert!(!saved.hides_banners());
+        let corner = Config::parse("[alerts]\ncard='top-left'\nonly_ours=false");
+        assert_eq!(corner.alerts.card, Corner::TopLeft);
+        assert!(!corner.hides_banners());
+        let off = Config::parse("[alerts]\nin_pill=false\ncard='off'\nonly_ours=true");
+        assert!(!off.alerts.in_pill && !off.hides_banners());
+    }
     #[test]
     fn old_panel_settings_keep_the_layout_and_open_beside_the_bar() {
         assert!(Config::default().bar.floating_panels);

@@ -25,6 +25,9 @@ def main():
         "shortcuts": ["settings-keys", "light", "screen=1366x768", "scroll=230"],
         "logo-picker": ["settings-search", "light"],
         "ime-tip": ["bar-personal", "light", "scale=1.5", "screen=1366x768", "open=tip-ime"],
+        "notification-driver-light": ["bar-panels", "light", "scale=1.25", "screen=1366x768", "open=note-driver"],
+        "notification-driver-dark": ["bar-panels", "screen=1366x768", "open=note-driver"],
+        "notification-meeting": ["bar-panels", "scale=1.5", "screen=1366x768", "open=note-meeting"],
     }
     # Render matching pairs so the app icons and drop position can be compared directly.
     starts = {
