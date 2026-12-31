@@ -559,20 +559,97 @@ fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
     }
 }
 
-pub fn launch(id: &str, admin: bool) -> bool {
+pub fn launch(id: &str, admin: bool) -> Result<()> {
+    unsafe {
+        // Programs may have a part of their own in the starting of files, and most of those want a thread of this kind.
+        CoUninitialize();
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    let start = crate::util::start;
     if id.starts_with("steam:") {
-        return crate::util::open(id);
+        return start(id, "", false);
     }
     let direct = id.contains(":\\");
     if admin && !direct {
         // Only a real program can be started as administrator.
         let (target, args) = behind(id);
         if !target.is_empty() {
-            return crate::util::run(&target, &args, true);
+            return start(&target, &args, true);
         }
-        return crate::util::run(&format!("shell:AppsFolder\\{id}"), "", true);
+        return start(&format!("shell:AppsFolder\\{id}"), "", true);
     }
-    crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin) || id == EXPLORER && crate::util::run(&crate::util::explorer(), "", admin)
+    if direct {
+        return start(id, "", admin);
+    }
+    start(&format!("shell:AppsFolder\\{id}"), "", false).or_else(|e| {
+        if e.code() == ERROR_CANCELLED.to_hresult() { return Err(e); }
+        if id == EXPLORER { return start(&crate::util::explorer(), "", false); }
+        // The list of apps can be wrong where the program is not.
+        let (target, args) = behind(id);
+        if !Path::new(&target).is_file() { Err(e) } else { start(&target, &args, false) }
+    })
+}
+
+pub fn write_shortcut(id: &str, name: &str) -> Option<String> {
+    // Each drag owns a fresh directory. Never clear shared temp directories.
+    static LAST: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    let dir = std::env::temp_dir().join(format!("SmoothPersonal-{}-{stamp}", std::process::id()));
+    std::fs::create_dir(&dir).ok()?;
+    let result = make_shortcut(&dir, id, name);
+    if let Some(made) = &result {
+        if let Some(old) = LAST.lock().ok()?.replace(made.clone()) {
+            let _ = std::fs::remove_file(&old);
+            if let Some(folder) = old.parent() { let _ = std::fs::remove_dir(folder); }
+        }
+    } else {
+        let _ = std::fs::remove_dir(&dir);
+    }
+    result.map(|p| p.to_string_lossy().into_owned())
+}
+fn make_shortcut(dir: &Path, id: &str, name: &str) -> Option<PathBuf> {
+    let file = |ending: &str| dir.join(format!("{}.{ending}", file_name(name)));
+    let made = if id.starts_with("steam:") {
+        id.strip_prefix(STEAM)?.parse::<u64>().ok()?;
+        let icon = reg_text(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath").map(|r| format!("IconFile={}\r\nIconIndex=0\r\n", Path::new(&r).join("steam.exe").to_string_lossy().replace('/', "\\"))).unwrap_or_default();
+        let to = file("url");
+        std::fs::write(&to, format!("[InternetShortcut]\r\nURL={id}\r\n{icon}")).ok()?;
+        to
+    } else if id.to_lowercase().ends_with(".lnk") && id.contains(":\\") {
+        let to = file("lnk");
+        std::fs::copy(id, &to).ok()?;
+        to
+    } else {
+        let to = file("lnk");
+        unsafe {
+            let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+            let list = SHGetIDListFromObject(&item(id).ok()?).ok()?;
+            let set = l.SetIDList(list);
+            CoTaskMemFree(Some(list as _));
+            set.ok()?;
+            l.cast::<IPersistFile>().ok()?.Save(&HSTRING::from(to.as_os_str()), true).ok()?;
+        }
+        to
+    };
+    Some(made)
+}
+/// A name Windows takes for a file.
+fn file_name(name: &str) -> String {
+    let n: String = name.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { ' ' } else { c }).collect();
+    let n = n.split_whitespace().collect::<Vec<_>>().join(" ");
+    let n = n.trim_end_matches('.').trim();
+    let n: String = n.chars().take(100).collect();
+    let stem = n.split('.').next().unwrap_or("").trim().to_ascii_uppercase();
+    if n.is_empty() || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|prefix| stem.strip_prefix(*prefix).is_some_and(|v| v.len() == 1 && v.as_bytes()[0].is_ascii_digit())) {
+        "App".into()
+    } else { n }
+}
+#[test]
+fn dragged_shortcut_names_stay_in_their_directory() {
+    for name in ["", "..", "NUL", "con.txt", "LPT1"] { assert_eq!(file_name(name), "App"); }
+    assert_eq!(file_name("Photos / Video:  编辑"), "Photos Video 编辑");
+    assert_eq!(Path::new(&file_name(r"..\..\Music/player")).components().count(), 1);
 }
 
 /// Whether files can be handed to it. A game of Steam is a link, and Explorer shows files but opens none itself.

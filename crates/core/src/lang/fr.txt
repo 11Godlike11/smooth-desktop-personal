@@ -1051,3 +1051,4 @@ Highlight icons while pointing = Mettre en valeur les icônes au survol
 Typing in a folder = Saisie dans un dossier
 Jumps to the name = Va au nom
 Filters the folder = Filtre le dossier
+Show the pill only during media playback = Afficher la pilule uniquement pendant la lecture

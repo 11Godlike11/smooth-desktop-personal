@@ -1047,3 +1047,4 @@ Highlight icons while pointing = Evidențiază pictogramele la trecerea cursorul
 Typing in a folder = La tastarea într-un dosar
 Jumps to the name = Salt la nume
 Filters the folder = Filtrarea dosarului
+Show the pill only during media playback = Arată capsula doar în timpul redării media

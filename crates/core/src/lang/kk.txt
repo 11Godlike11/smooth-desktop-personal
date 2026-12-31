@@ -1050,3 +1050,4 @@ Highlight icons while pointing = Меңзерді апарғанда белгі�
 Typing in a folder = Қалтада терген кезде
 Jumps to the name = Атауға өту
 Filters the folder = Қалтаны сүзу
+Show the pill only during media playback = Капсуланы тек медиа ойнатылып жатқанда көрсету

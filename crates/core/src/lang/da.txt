@@ -1049,3 +1049,4 @@ Highlight icons while pointing = Fremhæv ikoner, når markøren er over dem
 Typing in a folder = Når du skriver i en mappe
 Jumps to the name = Spring til navnet
 Filters the folder = Filtrer mappen
+Show the pill only during media playback = Vis kun pillen under medieafspilning

@@ -1054,3 +1054,4 @@ Highlight icons while pointing = برجسته‌سازی نمادها هنگام
 Typing in a folder = هنگام تایپ در پوشه
 Jumps to the name = رفتن به نام
 Filters the folder = پالایش پوشه
+Show the pill only during media playback = نمایش کپسول فقط هنگام پخش رسانه

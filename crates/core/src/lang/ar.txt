@@ -1054,3 +1054,4 @@ Highlight icons while pointing = تمييز الأيقونات عند الإشا
 Typing in a folder = عند الكتابة في مجلد
 Jumps to the name = الانتقال إلى الاسم
 Filters the folder = تصفية المجلد
+Show the pill only during media playback = إظهار الكبسولة أثناء تشغيل الوسائط فقط

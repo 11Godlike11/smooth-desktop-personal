@@ -397,6 +397,24 @@ mod tests {
         assert!(shown(&st, None));
     }
     #[test]
+    fn playback_only_keeps_the_saved_order_and_shortcut_access() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.pill_only_playing = true;
+        let saved = st.cfg.bar.order.clone();
+        let mut shown = |st: &State, grown| islands(st, &sh, &mut ctx, grown).iter().any(|i| i.0 == Island::Pill);
+        assert!(!shown(&st, None));
+        assert!(shown(&st, Some((Island::Pill, (456.0, 700.0)))));
+        st.track = Some(crate::state::tests::track("Player", true));
+        assert!(shown(&st, None));
+        st.cfg.pill.quiet.push("Player".into());
+        assert!(!shown(&st, None));
+        st.cfg.pill.quiet.clear();
+        st.track.as_mut().unwrap().playing = false;
+        assert!(!shown(&st, None));
+        assert_eq!(st.cfg.bar.order, saved);
+    }
+    #[test]
     fn from_right_to_left_the_bar_begins_on_the_right() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);

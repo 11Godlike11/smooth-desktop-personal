@@ -15,6 +15,11 @@ EXE = "SmoothDesktopPersonal.exe"
 MARKER = Path("release/version.txt")
 STABLE = re.compile(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 TESTS = [
+    "both_halves_keep_room",
+    "a_dropped_tab_is_on_the_side_it_was_dropped",
+    "playback_only_keeps_the_saved_order_and_shortcut_access",
+    "a_moved_bar_does_not_redirect_volume_steps",
+    "dragged_shortcut_names_stay_in_their_directory",
     "a_dragged_file_brings_one_window_forward_or_offers_all",
     "only_programs_pin_to_the_logo_or_start_panel",
     "start_links_exclude_web_and_folder_shortcuts",

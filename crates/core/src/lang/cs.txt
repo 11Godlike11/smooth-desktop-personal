@@ -1045,3 +1045,4 @@ Highlight icons while pointing = Zvýraznit ikony při najetí
 Typing in a folder = Psaní ve složce
 Jumps to the name = Přejde na název
 Filters the folder = Filtruje složku
+Show the pill only during media playback = Zobrazovat pilulku jen při přehrávání médií

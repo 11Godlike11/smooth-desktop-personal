@@ -1046,3 +1046,4 @@ Highlight icons while pointing = Ikonok kiemelése rámutatáskor
 Typing in a folder = Gépelés egy mappában
 Jumps to the name = A névre ugrik
 Filters the folder = Szűri a mappát
+Show the pill only during media playback = A pirula csak lejátszás közben jelenjen meg

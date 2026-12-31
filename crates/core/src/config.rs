@@ -560,6 +560,8 @@ pub struct Bar {
     pub middle_click_closes: bool,
     pub several: Several,
     pub wheel: Wheel,
+    /// Keep the resting pill off the bar unless an allowed player is playing.
+    pub pill_only_playing: bool,
     pub marks: Marks,
     /// So many apps that were used lately stay at the end.
     pub recent: u8,
@@ -1275,6 +1277,7 @@ impl Default for Bar {
             middle_click_closes: false,
             several: Several::Next,
             wheel: Wheel::Nothing,
+            pill_only_playing: false,
             marks: Marks::Dots,
             recent: 0,
             titles: false,
@@ -1984,6 +1987,8 @@ mod tests {
         c.bar.profiles.insert("a".into(), Profile { name: "Work".into(), command: "\"C:\\b.exe\" --profile=2".into(), ..Default::default() });
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
+        assert!(!Config::parse("[bar]").bar.pill_only_playing);
+        c.bar.pill_only_playing = true;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
         c.bar.pins = Some(vec![]);
         assert!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.profiles.is_empty(), "nobody needs it any more");

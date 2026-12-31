@@ -1050,3 +1050,4 @@ Highlight icons while pointing = Làm nổi bật biểu tượng khi trỏ chu�
 Typing in a folder = Gõ trong thư mục
 Jumps to the name = Nhảy đến tên
 Filters the folder = Lọc thư mục
+Show the pill only during media playback = Chỉ hiện nút trung tâm khi đang phát nhạc hoặc video

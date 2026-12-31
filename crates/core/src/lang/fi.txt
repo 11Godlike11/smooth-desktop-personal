@@ -1050,3 +1050,4 @@ Highlight icons while pointing = Korosta kuvakkeet osoittimen alla
 Typing in a folder = Kun kirjoitat kansiossa
 Jumps to the name = Siirry nimeen
 Filters the folder = Suodata kansio
+Show the pill only during media playback = Näytä pilleri vain median toiston aikana

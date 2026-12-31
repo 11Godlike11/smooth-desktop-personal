@@ -1044,3 +1044,4 @@ Highlight icons while pointing = Podświetlaj ikony pod kursorem
 Typing in a folder = Pisanie w folderze
 Jumps to the name = Przechodzi do nazwy
 Filters the folder = Filtruje folder
+Show the pill only during media playback = Pokazuj pigułkę tylko podczas odtwarzania multimediów

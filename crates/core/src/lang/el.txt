@@ -1049,3 +1049,4 @@ Highlight icons while pointing = Επισήμανση εικονιδίων ότ�
 Typing in a folder = Πληκτρολόγηση σε φάκελο
 Jumps to the name = Μετάβαση στο όνομα
 Filters the folder = Φιλτράρισμα φακέλου
+Show the pill only during media playback = Εμφάνιση της κάψουλας μόνο κατά την αναπαραγωγή πολυμέσων

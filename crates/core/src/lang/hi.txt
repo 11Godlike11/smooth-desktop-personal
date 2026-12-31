@@ -1045,3 +1045,4 @@ Highlight icons while pointing = पॉइंटर रखने पर आइ�
 Typing in a folder = फ़ोल्डर में टाइप करने पर
 Jumps to the name = नाम पर जाएँ
 Filters the folder = फ़ोल्डर फ़िल्टर करें
+Show the pill only during media playback = केवल मीडिया चलाते समय पिल दिखाएँ

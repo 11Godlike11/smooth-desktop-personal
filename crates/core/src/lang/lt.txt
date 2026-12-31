@@ -1051,3 +1051,4 @@ Highlight icons while pointing = Paryškinti piktogramas užvedus žymeklį
 Typing in a folder = Rašant aplanke
 Jumps to the name = Pereiti prie pavadinimo
 Filters the folder = Filtruoti aplanką
+Show the pill only during media playback = Rodyti kapsulę tik leidžiant mediją

@@ -1051,3 +1051,4 @@ Highlight icons while pointing = Označi ikone pod kazalcem
 Typing in a folder = Med tipkanjem v mapi
 Jumps to the name = Skoči na ime
 Filters the folder = Filtriraj mapo
+Show the pill only during media playback = Prikaži kapsulo samo med predvajanjem predstavnosti

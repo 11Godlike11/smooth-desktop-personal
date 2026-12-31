@@ -1049,3 +1049,4 @@ Highlight icons while pointing = Destacar ícones ao apontar
 Typing in a folder = Digitar numa pasta
 Jumps to the name = Vai para o nome
 Filters the folder = Filtra a pasta
+Show the pill only during media playback = Mostrar a pílula apenas durante a reprodução de mídia

@@ -1050,3 +1050,4 @@ Highlight icons while pointing = เน้นไอคอนเมื่อเ�
 Typing in a folder = เมื่อพิมพ์ในโฟลเดอร์
 Jumps to the name = ไปยังชื่อ
 Filters the folder = กรองโฟลเดอร์
+Show the pill only during media playback = แสดงแคปซูลเฉพาะขณะเล่นสื่อ

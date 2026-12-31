@@ -326,6 +326,14 @@ impl App {
             Act::CloseWindow(h) => self.close_window(h),
 
             Act::Media(c) => {
+                if let media::Cmd::Preview(key, b @ (media::Button::Pause | media::Button::Play)) = c {
+                    if let Some(p) = self.st.players.iter_mut().find(|p| p.key == key) {
+                        p.playing = b == media::Button::Play;
+                        self.st.pressed = Some(key);
+                        self.refresh_search();
+                        self.dirty |= topic::SEARCH | topic::PLAYERS;
+                    }
+                }
                 if c == media::Cmd::Toggle {
                     // Do not wait for the player to answer.
                     if let Some(t) = &mut self.st.track {
@@ -910,14 +918,17 @@ impl App {
         let profile = self.st.profile(&id).cloned();
         let part = crate::parts::instead_of(&id, &self.st.apps);
         let tools = self.st.cfg.tools.clone();
+        let link = self.link.clone();
         util::thread("launch", move || {
             if let Some(p) = profile {
                 let (program, args) = p.start();
                 util::run(&program, &args, admin);
             } else if let Some(target) = part.filter(|_| !admin) {
                 launch(&tools, &target);
-            } else {
-                apps::launch(&id, admin);
+            } else if let Err(why) = apps::launch(&id, admin) {
+                if why.code() != windows::Win32::Foundation::ERROR_CANCELLED.to_hresult() {
+                    link.send(crate::jobs::Msg::Refused(id, why.message()));
+                }
             }
         });
     }

@@ -1046,3 +1046,4 @@ Highlight icons while pointing = Подсвечивать значки при н
 Typing in a folder = Ввод текста в папке
 Jumps to the name = Переход к имени
 Filters the folder = Фильтр папки
+Show the pill only during media playback = Показывать капсулу только при воспроизведении

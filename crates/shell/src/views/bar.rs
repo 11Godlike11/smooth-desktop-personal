@@ -171,8 +171,8 @@ pub fn curves(st: &State) -> u32 {
     use super::topic::*;
     match st.cfg.bar.meters {
         _ if st.cfg.bar.edge.upright() => 0,
-        Meters::Full if gpu(st).1 == GpuShows::Load => CPU | GPU,
-        Meters::Full => CPU,
+        Meters::Full if gpu(st).1 == GpuShows::Load => CPU | GPU | TRAFFIC,
+        Meters::Full => CPU | TRAFFIC,
         _ => 0,
     }
 }
@@ -875,12 +875,31 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             });
         }
         Island::Network => {
-            for (glyph, v) in [('↓', st.stats.down), ('↑', st.stats.up)] {
-                f.text(&glyph.to_string(), 13.0, 600, c.accent);
-                f.gap(4.0);
-                f.sized(&speed(&st.cfg.bar, v), &wide_speed(&st.cfg.bar), 12.5, 400, c.text);
-                f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
-            }
+            // One above the other, each in the colour of its line.
+            let ways = [('↓', st.stats.down, c.accent), ('↑', st.stats.up, c.good)];
+            const SIZE: f32 = 12.0;
+            let w = ways.iter().map(|w| f.wide(&speed(&st.cfg.bar, w.1), SIZE, 600)).fold(f.wide(&wide_speed(&st.cfg.bar), SIZE, 600), f32::max).ceil() + 1.0;
+            f.add(14.0 + w, |ui, r| {
+                for (i, (glyph, v, col)) in ways.iter().enumerate() {
+                    let row = rect(r.x, r.cy() - 15.0 + 15.0 * i as f32, r.w, 15.0);
+                    ui.text(&glyph.to_string(), rect(row.x, row.y, 12.0, row.h), SIZE, 600, *col);
+                    ui.text(&speed(&st.cfg.bar, *v), rect(row.x + 14.0, row.y, row.w - 14.0, row.h), SIZE, 600, c.text);
+                }
+            });
+            if form != Meters::Full { f.gap(after); return; }
+            f.gap(6.0);
+            f.add(64.0, |ui, r| {
+                const LAST: usize = 30;
+                let last: Vec<(f32, f32)> = st.traffic.iter().skip(st.traffic.len().saturating_sub(LAST)).map(|t| (t.0, t.1)).collect();
+                let peak = last.iter().flat_map(|t| [t.0, t.1]).fold(8.0 * 1024.0, f32::max);
+                let a = rect(r.x, r.cy() - 11.0, r.w, 22.0);
+                // What is sent lies on top, or it would be lost behind the rest.
+                for down in [true, false] {
+                    let mut h = vec![0.0; LAST - last.len()];
+                    h.extend(last.iter().map(|t| if down { t.0 } else { t.1 } / peak));
+                    ui.p.chart(a, &h, 1.6, if down { c.accent } else { c.good }, true);
+                }
+            });
         }
         Island::Ai => {
             let cfg = &st.cfg.ai;
@@ -1507,6 +1526,10 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 let r = r.center(30.0, 30.0);
                 let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
                 ui.icon_button(r, gl, l, Act::TimerPause);
+            });
+            f.gap(4.0);
+            f.add(30.0, |ui, r| {
+                ui.icon_button(r.center(30.0, 30.0), g::CLOSE, tr("End"), Act::TimerStop);
             });
             f.gap(8.0);
         }

@@ -1052,3 +1052,4 @@ Highlight icons while pointing = Открояване на иконите при
 Typing in a folder = При писане в папка
 Jumps to the name = Преминаване към името
 Filters the folder = Филтриране на папката
+Show the pill only during media playback = Показвай капсулата само при възпроизвеждане на мултимедия

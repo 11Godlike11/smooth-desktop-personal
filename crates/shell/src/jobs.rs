@@ -149,6 +149,7 @@ pub enum Msg {
     ChosenTool(Tool, String),
     /// The settings are in the file the user chose, or what went wrong.
     Kept(Result<(), String>),
+    Refused(String, String),
     /// Settings from such a file; `None` if there are none in it.
     Loaded(Option<Box<Config>>),
     /// Colour under the pointer while picking; `true` when it was clicked.

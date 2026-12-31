@@ -1045,3 +1045,4 @@ Highlight icons while pointing = Symbole beim Zeigen hervorheben
 Typing in a folder = Tippen in einem Ordner
 Jumps to the name = Springt zum Namen
 Filters the folder = Filtert den Ordner
+Show the pill only during media playback = Pille nur bei Medienwiedergabe anzeigen

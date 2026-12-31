@@ -674,6 +674,8 @@ pub struct State {
     /// Since when it has been silent.
     pub silent: Option<Instant>,
     pub players: Vec<os::media::Player>,
+    /// Keep the same player available under the original query until it is edited.
+    pub pressed: Option<u64>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
@@ -907,6 +909,7 @@ impl State {
             track: None,
             silent: None,
             players: vec![],
+            pressed: None,
             cover: None,
             levels: Default::default(),
             sound: Default::default(),
@@ -1456,6 +1459,11 @@ impl State {
     }
     /// Whether the pill stays off the bar, as it has nothing to say.
     pub fn pill_away(&self, monitor: isize) -> bool {
+        if self.cfg.bar.pill_only_playing {
+            // Temporary feedback (e.g. volume or a screenshot) still has a way out.
+            return !self.music().is_some_and(|t| t.playing)
+                && matches!(self.pill(monitor), Pill::Idle | Pill::Media | Pill::Next(..) | Pill::Agents | Pill::Timer);
+        }
         self.cfg.pill.at_rest == AtRest::Nothing && self.pill(monitor) == Pill::Idle
     }
     /// T3 Code, if it is installed.

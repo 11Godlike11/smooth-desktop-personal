@@ -1047,3 +1047,4 @@ Highlight icons while pointing = 가리킨 아이콘 강조 표시
 Typing in a folder = 폴더에서 입력하면
 Jumps to the name = 이름으로 이동
 Filters the folder = 폴더 필터링
+Show the pill only during media playback = 미디어 재생 중에만 캡슐 표시

@@ -1050,3 +1050,4 @@ Highlight icons while pointing = Fremhev ikoner under pekeren
 Typing in a folder = Når du skriver i en mappe
 Jumps to the name = Hopp til navnet
 Filters the folder = Filtrer mappen
+Show the pill only during media playback = Vis pillen bare under medieavspilling

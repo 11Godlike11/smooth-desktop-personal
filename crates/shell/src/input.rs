@@ -44,6 +44,7 @@ pub enum Grab {
         y: f32,
         drag: Option<String>,
         pin: Option<Tile>,
+        listed: bool,
         take: Option<u64>,
     },
     /// The slider and its box, and whether it is one of the thick ones.
@@ -58,6 +59,7 @@ pub enum Grab {
         win: isize,
         slot: Slot,
         icon: Option<DragIcon>,
+        tile: Tile,
     },
     /// A tray icon on the pointer. `State::tray_drag` knows more.
     Tray,
@@ -132,6 +134,17 @@ const TAKE_DRAG: f32 = 6.0;
 const WINDOW_DRAG: f32 = 14.0;
 /// How long the pill shows the volume or the brightness.
 const LEVEL: Duration = Duration::from_millis(1500);
+
+fn same_volume_gesture(from: (i32, i32), to: (i32, i32), age: Duration) -> bool {
+    from.0.abs_diff(to.0).max(from.1.abs_diff(to.1)) < 12 && age < Duration::from_millis(1800)
+}
+
+#[test]
+fn a_moved_bar_does_not_redirect_volume_steps() {
+    assert!(same_volume_gesture((-400, 20), (-399, 22), Duration::from_millis(180)));
+    assert!(!same_volume_gesture((0, 0), (12, 0), Duration::ZERO));
+    assert!(!same_volume_gesture((0, 0), (0, 0), Duration::from_millis(1800)));
+}
 
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
@@ -218,15 +231,15 @@ impl App {
                     self.take_out(id, scale);
                 }
             }
-            Grab::Press { win, slot, place, x: px, y: py, pin: Some(pin), button: Button::Left, .. } => {
+            Grab::Press { win, slot, place, x: px, y: py, pin: Some(pin), listed, button: Button::Left, .. } => {
                 if *win == h && (x - px).hypot(y - py) > APP_DRAG {
-                    let (slot, place, pin) = (*slot, *place, pin.clone());
+                    let (slot, place, pin, listed) = (*slot, *place, pin.clone(), *listed);
                     self.hide_tip();
                     self.feel(n, slot, place, None);
                     let icon = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.drag_icon(cx, &pin)).and_then(Result::ok);
                     self.point(n, None);
-                    self.st.pin_drag = Drag::new(&self.st.start_pins(), self.st.start_folder, &pin);
-                    self.grab = Grab::Start { win: h, slot, icon };
+                    self.st.pin_drag = if listed { None } else { Drag::new(&self.st.start_pins(), self.st.start_folder, &pin) };
+                    self.grab = Grab::Start { win: h, slot, icon, tile: pin };
                     self.dirty |= topic::SEARCH;
                     self.drag_pin(n, x, y);
                 }
@@ -806,12 +819,10 @@ impl App {
                 // Next to its icons the island of the tray is taken itself. What is below them is the edge of the screen and counts as the icon.
                 let beside = slot == Slot::Bar(Island::Tray) && r.contains(x, y) && !r.center(24.0, 24.0).contains(x, y);
                 let drag = spot.drag.clone().filter(|_| !beside);
-                let pin = match &spot.act {
-                    Act::StartTile(tile) => Some(tile.clone()),
-                    _ => None,
-                };
+                let pin = self.tile_of(&spot.act);
+                let listed = !matches!(spot.act, Act::StartTile(_));
                 let note = self.st.toast.as_ref().filter(|_| slot == Slot::Note).map(|t| Box::new(t.note.clone()));
-                Grab::Press { win: h, slot, place, label: spot.label.clone(), window: window_of(&spot.act), note, button, shift: win::held(VK_SHIFT), x, y, drag, pin, take: spot.take }
+                Grab::Press { win: h, slot, place, label: spot.label.clone(), window: window_of(&spot.act), note, button, shift: win::held(VK_SHIFT), x, y, drag, pin, listed, take: spot.take }
             }
         };
     }
@@ -871,11 +882,19 @@ impl App {
                 if hit != Some((slot, Some(place))) || spot.label != label || window_of(&spot.act) != window {
                     return;
                 }
-                if pin.is_some() && !matches!(&spot.act, Act::StartTile(t) if Some(t) == pin.as_ref()) {
+                if pin.is_some() && self.tile_of(&spot.act) != pin {
                     return;
                 }
                 let at = At { monitor, slot, from, x, y };
                 match button {
+                    Button::Left if !shift && slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.wheel == Wheel::Volume
+                        && win::held(VK_CONTROL) && spot.act.app().is_some() => {
+                        if let Some(h) = spot.act.app().and_then(|id| self.windows_of(id, monitor).first().copied()) {
+                            if let Some(w) = self.st.wins.iter().find(|w| w.hwnd == h && !w.exe.is_empty()) {
+                                let _ = self.to.audio.send(audio::Cmd::SessionToggleMute(w.exe.clone()));
+                            }
+                        }
+                    }
                     Button::Left => {
                         let opens = matches!(spot.act, Act::Toggle(_));
                         self.act(spot.act.app().filter(|_| shift).cloned().map_or(spot.act, Act::NewWindow), at);
@@ -1042,13 +1061,37 @@ impl App {
         }
     }
 
+    fn tile_of(&self, act: &Act) -> Option<Tile> {
+        match act {
+            Act::StartTile(t) => return Some(t.clone()),
+            _ if !matches!(self.panel(), Some(What::Start | What::Find)) => None,
+            Act::Launch(id) => Some(id),
+            Act::Result(i) => match &self.st.results.get(*i)?.act {
+                Act::Launch(id) => Some(id),
+                _ => None,
+            },
+            _ => None,
+        }
+        .map(|id| Tile::App(id.clone()))
+    }
+    /// A pin of Start is at that point: the others make room, or become a folder with it.
     fn drag_pin(&mut self, n: usize, x: f32, y: f32) {
-        let Grab::Start { win, slot, icon } = &self.grab else { return };
+        let Grab::Start { win, slot, icon, tile } = &self.grab else { return };
         let screen = &self.screens[n];
         if screen.input != *win {
             return;
         }
         let Some(s) = screen.surface(*slot) else { return };
+        if let Tile::App(id) = tile {
+            if !s.rect.contains(x, y) && screen.hit(&self.st, x, y).is_none() {
+                let (id, scale) = (id.clone(), screen.scale);
+                self.grab = Grab::None;
+                self.cancel(Tick::StartGroup);
+                self.st.pin_drag = None;
+                self.dirty |= topic::SEARCH;
+                return self.take_app(&id, scale);
+            }
+        }
         if let Some(icon) = icon {
             icon.move_to(x - s.rect.x, y - s.rect.y, screen.scale);
         }
@@ -1208,6 +1251,15 @@ impl App {
     }
     fn wheel(&mut self, h: isize, turn: win::Wheel, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
+        // A volume indication can shift all the app icons during one wheel gesture.
+        if let Some((id, win, pos, since)) = self.wheeled.take() {
+            if self.st.cfg.bar.wheel == Wheel::Volume && self.panel().is_none() && win == h
+                && same_volume_gesture(pos, (sx, sy), since.elapsed()) {
+                self.wheeled = Some((id.clone(), h, pos, Instant::now()));
+                return self.wheel_over(id, self.screens[n].m.id, turn.delta);
+            }
+            self.turned = 0;
+        }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
         if !self.modal_allows(slot) {
@@ -1232,6 +1284,10 @@ impl App {
             Some(Act::Tray(_)) => return,
             Some(act) if act.app().is_some() && self.st.cfg.bar.wheel != Wheel::Nothing => {
                 let (id, monitor) = (act.app().cloned().unwrap_or_default(), self.screens[n].m.id);
+                if self.st.cfg.bar.wheel == Wheel::Volume {
+                    self.turned = 0;
+                    self.wheeled = Some((id.clone(), h, (sx, sy), Instant::now()));
+                }
                 return self.wheel_over(id, monitor, turn.delta);
             }
             _ => {}
@@ -1296,7 +1352,7 @@ impl App {
             return;
         }
         if self.st.cfg.bar.wheel == Wheel::Volume {
-            if let Some(w) = self.st.wins.iter().find(|w| w.hwnd == all[0]) {
+            if let Some(w) = self.st.wins.iter().find(|w| w.hwnd == all[0] && !w.exe.is_empty()) {
                 let _ = self.to.audio.send(audio::Cmd::SessionStep(w.exe.clone(), steps));
             }
             return;
@@ -1514,6 +1570,7 @@ impl App {
     pub fn edited(&mut self, f: Field) {
         match f {
             Field::Search => {
+                self.st.pressed = None;
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
                 self.later(Tick::Files, if self.panel() == Some(&What::Find) { 40 } else { 120 });
                 self.dirty |= topic::SEARCH;

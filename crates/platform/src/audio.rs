@@ -54,6 +54,7 @@ pub enum Cmd {
     /// Change the volume of one app by hundredths.
     SessionStep(String, i32),
     SessionMute(String, bool),
+    SessionToggleMute(String),
     /// Keep the per-app list fresh; only while someone is looking at it.
     Watch(bool),
     /// The same for the microphones.
@@ -349,6 +350,16 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                             let _ = s.SetMasterVolume(x, std::ptr::null());
                             let _ = s.SetMute(x <= 0.001, std::ptr::null());
                             stepped = Some((exe.clone(), x));
+                        }
+                    }
+                    Cmd::SessionToggleMute(exe) => {
+                        // Apply one common target to all sessions for this executable.
+                        let mut target = None;
+                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| !exe.is_empty() && c.2 == *exe) {
+                            let muted = *target.get_or_insert_with(|| !s.GetMute().is_ok_and(|m| m.as_bool()));
+                            if s.SetMute(muted, std::ptr::null()).is_ok() {
+                                stepped = Some((exe.clone(), if muted { 0.0 } else { s.GetMasterVolume().unwrap_or(1.0) }));
+                            }
                         }
                     }
                     Cmd::SessionMute(exe, m) => {

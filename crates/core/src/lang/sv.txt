@@ -1049,3 +1049,4 @@ Highlight icons while pointing = Markera ikoner under pekaren
 Typing in a folder = När du skriver i en mapp
 Jumps to the name = Gå till namnet
 Filters the folder = Filtrera mappen
+Show the pill only during media playback = Visa bara kapseln när media spelas upp

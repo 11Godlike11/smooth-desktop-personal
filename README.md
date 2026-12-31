@@ -1,8 +1,14 @@
 # Smooth Desktop Personal
 
-Windows 11 x64 自用版 · 1.1.12 · 2026-12-31
+Windows 11 x64 自用版 · 1.1.13 · 2027-01-01
 
 用 Smooth 显示任务栏、开始菜单、Win+Tab 任务视图与 Alt+Tab 窗口切换器。保留 Explorer 和 Windows 虚拟桌面。WinRust 的文件管理器和任务管理器按需在单独的进程中运行。
+
+在内置文件管理器中，把标签拖到文件列表左半边或右半边并松开，即可并排查看两个文件夹。拖动中间的分隔线调整宽度。关闭一侧最后一个标签即可恢复单栏。
+
+可从开始菜单或搜索结果把应用拖到桌面或文件夹，创建快捷方式。若把应用图标的滚轮动作设为调节音量，Ctrl + 单击图标可切换该应用的静音状态。
+
+在设置中搜索“仅在播放媒体时显示胶囊”可按播放状态自动隐藏主页胶囊。默认关闭，保留原有排列。音量、截图等临时提示仍会显示。
 
 开启媒体功能后，可在搜索框输入“暂停”“播放”“上一首”或“下一首”，也可加上播放器名（如 `pause Spotify`）。输入框支持双击选词、三击全选。
 
@@ -129,7 +135,7 @@ cargo test --locked -p smooth-shell --bin smooth-desktop views::find::tests
 
 也可在 Linux 上使用 Rust stable 的 `x86_64-pc-windows-gnu` 目标与 MinGW-w64 交叉编译，命令为 `cargo build --locked --release --target x86_64-pc-windows-gnu -p smooth-shell`。交叉编译需配置对应链接器及 windres。区分大小写的主机可在链接器搜索目录为 SDK 导入库 WebView2Loader.dll.lib 提供 libWebView2Loader.dll.a 别名。将输出改名为 SmoothDesktopPersonal.exe，GNU 包需要将锁定依赖 webview2-com-sys 的 x64/WebView2Loader.dll 放在可执行文件旁。
 
-- 基于 [laroping/smooth-desktop 1.0.5](https://github.com/laroping/smooth-desktop/tree/9b5fa6a324064f4b096a4f945b89af17038768d1)，WinRust 工具同步至 [Smooth Desktop 1.0.7](https://github.com/laroping/smooth-desktop/tree/b4948f02b02fec1c99b6b9ace5eaa161470bc9a3)，修改日期 2026-12-31。
+- 基于 [laroping/smooth-desktop 1.0.5](https://github.com/laroping/smooth-desktop/tree/9b5fa6a324064f4b096a4f945b89af17038768d1)，WinRust 工具同步至 [Smooth Desktop 1.0.11](https://github.com/laroping/smooth-desktop/tree/da531889f6298500b54d8703b3db7eb37414303c)，修改日期 2027-01-01。
 - 桌面栏及核心同步到 [fursonek/smooth 0.7.1](https://github.com/fursonek/smooth/tree/0b93af734ee2cc3ff02f89d10e24eb874bd22107)，保留 WinRust 工具集成和自用改动。项目沿用 [GPL 3.0](LICENSE)。
 - 文件管理器、任务管理器及共用模块源自 [WinRust](https://github.com/HuhDept/WinRust)，© 2026 Lemxy，修改后继续保留 [MIT 和 Apache-2.0 许可](licenses/winrust/)。
 - WebView2Loader.dll 为 Microsoft WebView2 SDK 的 x64 加载器。网页和 PDF 预览还需系统中的 WebView2 Runtime。

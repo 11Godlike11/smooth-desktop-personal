@@ -1049,3 +1049,4 @@ Highlight icons while pointing = Üzerine gelinen simgeleri vurgula
 Typing in a folder = Klasörde yazınca
 Jumps to the name = Ada gider
 Filters the folder = Klasörü süzer
+Show the pill only during media playback = Kapsülü yalnızca medya oynatılırken göster
