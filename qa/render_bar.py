@@ -9,6 +9,10 @@ def main():
     views = {
         "clock-light": ["bar-personal", "light", "screen=1366x768", "set=status.two_lines=true", 'set=status.date="iso"'],
         "clock-dark": ["bar-personal", "scale=1.25", "screen=1366x768", "set=status.seconds=true"],
+        "tray-flat": ["tray-bar", "screen=1366x768", "set=bar.tray_arrow=true"],
+        "tray-light": ["tray-bar", "light", "scale=1.25", "screen=1366x768"],
+        "tray-floating": ["tray-bar", "screen=1366x768", 'set=bar.backing="off"'],
+        "tray-popup": ["bar-personal", "light", "screen=1366x768", "open=tray-arrow"],
         "logo-picker": ["settings-search", "light"],
         "ime-tip": ["bar-personal", "light", "scale=1.5", "screen=1366x768", "open=tip-ime"],
     }

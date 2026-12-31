@@ -405,6 +405,13 @@ mod tests {
         assert_eq!(islands(&st, &sh, &mut ctx, None), shown);
         // A program can give the same number to all of its icons, one window each: one pin shows them all.
         let one = bar::size(&st, &sh, ctx, Island::Tray).0;
+        assert_eq!(one, bar::H);
+        let edge = st.cfg.bar.edge;
+        for side in [Edge::Top, Edge::Left, Edge::Right, Edge::Bottom] {
+            st.cfg.bar.edge = side;
+            assert_eq!(bar::size(&st, &sh, ctx, Island::Tray), (bar::H, bar::H));
+        }
+        st.cfg.bar.edge = edge;
         st.tray.push(st.tray[0].clone());
         assert!(bar::size(&st, &sh, ctx, Island::Tray).0 > one);
         st.tray.pop();

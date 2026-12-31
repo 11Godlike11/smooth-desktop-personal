@@ -553,6 +553,10 @@ fn cell(slot: Rect, edge: Edge, long: f32, deep: f32) -> Rect {
     slot.center(w, h)
 }
 
+// Equal margins around a 32 px hit target on the 40 px strip, also on vertical bars.
+const TRAY_PAD: f32 = (H - 32.0) / 2.0;
+pub(super) const TRAY_CORNER: f32 = 6.0;
+
 fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     let ((pins, visible), arrow) = (pinned_tray(st, ctx), st.cfg.bar.tray_arrow);
     let others = !other_tray(st, ctx).is_empty();
@@ -560,7 +564,7 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
         return;
     }
     let edge = edge(st);
-    f.gap(5.0);
+    f.gap(TRAY_PAD);
     if others {
         f.add(28.0, |ui, r| {
             let q = cell(r, edge, 28.0, 32.0);
@@ -572,7 +576,7 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
                 Edge::Right => g::LEFT,
             };
             ui.p.icon(way, q, 11.0, ui.c.dim);
-            ui.spot(q, tr("In the background"), 11.0, Act::Toggle(What::Widget(Island::Tray))).alt = Act::Open(What::Quick(Quick::Tray));
+            ui.spot(q, tr("In the background"), TRAY_CORNER, Act::Toggle(What::Widget(Island::Tray))).alt = Act::Open(What::Quick(Quick::Tray));
         });
     }
     for &i in &pins[..visible] {
@@ -582,10 +586,10 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
         f.add(36.0, |ui, r| {
             let q = cell(r, edge, 36.0, 32.0);
             ui.center(&format!("+{}", pins.len() - visible), q, 12.0, 600, ui.c.dim);
-            ui.spot(q, tr("In the background"), 11.0, Act::Toggle(What::Quick(Quick::Main)));
+            ui.spot(q, tr("In the background"), TRAY_CORNER, Act::Toggle(What::Quick(Quick::Main)));
         });
     }
-    f.gap(5.0);
+    f.gap(TRAY_PAD);
 }
 
 /// What a virtual desktop is called.

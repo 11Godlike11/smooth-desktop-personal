@@ -70,6 +70,12 @@ fn backing_visible(mode: Backing, filled: bool, full_screen: bool, side: Side) -
     !full_screen && side == Side::Here && (mode == Backing::Always || mode == Backing::Filled && filled)
 }
 
+/// The tray is a row of individual controls on the taskbar. Only its popover
+/// or drag preview needs a surface of its own when the bar already has a base.
+pub(crate) fn shelf_surface(separate: bool, island: Island, raised: bool) -> bool {
+    separate && (island != Island::Tray || raised)
+}
+
 /// Keep a small tonal step between the shelf and its individual controls. Never tint high contrast themes.
 pub fn shelf_palette(mut p: Palette, capsule: bool) -> Palette {
     if p.edge.is_none() {
@@ -601,7 +607,7 @@ impl Overlay {
                 // Preserve the capsule's opaque material as it grows, or the edge of the band
                 // cuts across the bottom controls. Only raised or dragged surfaces need a shadow.
                 let flat = matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::PILL_H && held != Some(*i);
-                let shadow = (whole && st.cfg.bar.separate_capsules).then_some(!flat);
+                let shadow = (whole && shelf_surface(st.cfg.bar.separate_capsules, *i, !flat)).then_some(!flat);
                 if s.shelf_shadow != shadow {
                     if let Some(raised) = shadow {
                         s.glass.style(&self.style.opaque(raised), &shelf_palette(st.pal, true))?;
@@ -1801,6 +1807,25 @@ mod tests {
             }
             // It says everything again when that is closed.
             assert_eq!(arrange(&st, &sh, &mut ctx, None, None), free);
+        }
+    }
+    #[test]
+    fn tray_strip_shares_the_base_but_its_popup_has_a_surface() {
+        assert!(!shelf_surface(true, Island::Tray, false));
+        assert!(shelf_surface(true, Island::Tray, true));
+        for i in [Island::Start, Island::Apps, Island::Status, Island::Pill] {
+            assert!(shelf_surface(true, i, false));
+            assert!(!shelf_surface(false, i, false));
+        }
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        for corners in [0.0, 50.0, 100.0] {
+            st.cfg.look.corners = corners;
+            for size in [(40.0, 40.0), (104.0, 40.0), (40.0, 104.0)] {
+                assert_eq!(views::radius(&st, &What::Island(Island::Tray), size), 8.0 * corners / 100.0);
+                assert_eq!(views::radius(&st, &What::Island(Island::Status), size), 20.0 * corners / 100.0);
+            }
+            assert_eq!(views::radius(&st, &What::Widget(Island::Tray), (56.0, 56.0)), 10.0 * corners / 100.0);
         }
     }
     #[test]

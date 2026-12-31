@@ -31,6 +31,8 @@ TESTS = [
     "the_caret_goes_the_way_the_text_is_read",
     "keys::tests::",
     "capsule_shelf_fills_gaps",
+    "tray_strip_shares_the_base",
+    "tray_only_takes_space_for_visible_pins",
     "floating_panels_leave_their_islands_in_place",
     "clock_click_keeps_home_and_calendar_on_the_status_island",
     "start_opens_where_it_is_told_to",

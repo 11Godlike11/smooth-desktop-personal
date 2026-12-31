@@ -243,8 +243,11 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 /// Corner radius of glass of that size.
 pub fn radius(st: &State, what: &What, (w, h): (f32, f32)) -> f32 {
     let round = match what {
+        // Off the shelf, the tray has a compact rectangular backing, even for a single icon.
+        What::Island(smooth_core::config::Island::Tray) => 8.0,
+        What::Widget(smooth_core::config::Island::Tray) => 10.0,
         What::Island(_) => (w.min(h) / 2.0).min(24.0),
-        What::Menu(_) | What::Widget(smooth_core::config::Island::Tray) => 18.0,
+        What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
         What::Find => find::radius(w),
