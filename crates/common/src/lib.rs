@@ -121,14 +121,24 @@ pub fn replacement_file_manager() -> Option<PathBuf> {
     (reg::get_dword(r"HKCU\Software\rs-shell", "ReplaceExplorer") == Some(1)).then(file_manager).flatten()
 }
 
-/// "Show in folder": opens `path`'s folder with the file selected in the installed rust-explorer, else in Windows Explorer.
+static REVEAL: std::sync::OnceLock<fn(&str) -> bool> = std::sync::OnceLock::new();
+
+/// The host of an embedded tool chooses the file manager. A failed handoff falls back to Windows.
+pub fn set_reveal(handler: fn(&str) -> bool) {
+    let _ = REVEAL.set(handler);
+}
+
+/// "Show in folder" in an embedded tool must not pick up an unrelated standalone installation.
 pub fn reveal(path: &str) {
     if path.trim().is_empty() {
         return;
     }
-    match file_manager() {
-        Some(rx) => { launch::executable_args(&rx, &["--select", path]); }
-        None => { launch::explorer_select(path); }
+    let opened = match REVEAL.get() {
+        Some(handler) => handler(path),
+        None => file_manager().is_some_and(|rx| launch::executable_args(&rx, &["--select", path])),
+    };
+    if !opened {
+        launch::explorer_select(path);
     }
 }
 

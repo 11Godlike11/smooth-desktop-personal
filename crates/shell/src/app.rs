@@ -1374,6 +1374,7 @@ impl App {
                 // given back and asked for again moves maximised windows and the icons of the desktop.
                 let now = taskbar::main_bar();
                 if now != 0 && std::mem::replace(&mut self.explorer, now) != now {
+                    rust_explorer::refresh_resident_folders();
                     smooth_platform::indicator::wake();
                     // A new taskbar knows nothing about the old one, nor about our strips.
                     if !self.run.trial {
@@ -1410,6 +1411,9 @@ impl App {
         const REDRAW: u32 = 6;
         const FLASH: u32 = 0x8006;
         const LANGUAGE: u32 = 8;
+        if code == 1 { // HSHELL_WINDOWCREATED
+            crate::folders::opened(h);
+        }
         if code == LANGUAGE {
             return self.look_at_keyboard();
         }

@@ -15,6 +15,12 @@ EXE = "SmoothDesktopPersonal.exe"
 MARKER = Path("release/version.txt")
 STABLE = re.compile(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 TESTS = [
+    "folders::tests::",
+    "native_window_waits_for_a_verified_unchanged_destination",
+    "winrust_tools_reveal_in_the_selected_manager",
+    "resident_selection_is_a_child_not_a_command",
+    "resident_updates_are_coalesced",
+    "wndproc::handoff::tests::",
     "it_is_gone_at_once_without_animations",
     "a_fade_can_turn_round",
     "popup_stays_in_the_work_area",
@@ -256,6 +262,9 @@ def package():
                             creationflags=subprocess.CREATE_NO_WINDOW, timeout=30)
     require(result.stdout.strip() == f"Smooth Desktop Personal {v}".encode(), f"Wrong version: {result}")
     print(result.stdout.decode().strip())
+    if __name__ == "__main__" and sys.platform == "win32" and os.getenv("GITHUB_ACTIONS") == "true":
+        from smoke_folders import verify_selection
+        verify_selection(exe.resolve())
     if not os.getenv("TAG"):
         return
     (out / "notes.md").write_text(notes(os.environ["TAG"]) + "\n", encoding="utf-8")

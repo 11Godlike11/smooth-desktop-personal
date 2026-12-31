@@ -114,11 +114,46 @@ pub fn reveal(path: &str) {
     }
 }
 
+/// Re-read the choice for every request. Task Manager can outlive a change of file manager,
+/// and a child of an elevated tool must still run with the desktop user's normal rights.
+fn reveal_from_tool(path: &str) -> bool {
+    let tools = Config::load(&util::data_dir().join("config.toml")).tools;
+    std::env::current_exe().is_ok_and(|exe| tool_location(&tools, &exe, path, launch::executable_args))
+}
+
+fn tool_location(tools: &Tools, exe: &std::path::Path, path: &str, open: impl FnOnce(&std::path::Path, &[&str]) -> bool) -> bool {
+    use std::path::Path;
+    if !Path::new(path).is_absolute() {
+        return false;
+    }
+    if let Some(custom) = tools.chosen(Tool::Files).map(Path::new) {
+        // Third-party managers have their own switches for selection. Open the containing folder.
+        return custom.is_file() && Path::new(path).parent().and_then(Path::to_str).is_some_and(|dir| open(custom, &[dir]));
+    }
+    tools.own_files && open(exe, &[FILES, "--select", path])
+}
+
+#[test]
+fn winrust_tools_reveal_in_the_selected_manager() {
+    let mut tools = Tools::default();
+    let exe = std::path::Path::new(r"C:\Personal\SmoothDesktopPersonal.exe");
+    let path = r"C:\测试, files\sample app.exe";
+    assert!(tool_location(&tools, exe, path, |file, args| file == exe && args == ["--files", "--select", path]));
+    assert!(!tool_location(&tools, exe, path, |_, _| false));
+    assert!(!tool_location(&tools, exe, "shell:ControlPanelFolder", |_, _| panic!()));
+    tools.own_files = false;
+    assert!(!tool_location(&tools, exe, path, |_, _| panic!()));
+    let chosen = std::env::current_exe().unwrap();
+    tools.file_manager = format!("\"{}\"", chosen.display());
+    assert!(tool_location(&tools, exe, path, |file, args| file == chosen.as_path() && args == [r"C:\测试, files"]));
+}
+
 /// Be one of them until it ends.
 pub fn be(part: &'static str) {
     // Keep the updater out while any WinRust child is using this executable.
     crate::guard::mark_tool();
     launch::set_mode(part);
+    winrust_common::set_reveal(reveal_from_tool);
     home::set(util::data_dir().join("apps"));
     home::set_look(look);
     let id = IDS[(part == TASKS) as usize];
@@ -257,6 +292,8 @@ fn give(key: &str, line: &str) -> bool {
 }
 
 pub fn folders(enable: bool) {
+    crate::folders::enable(enable);
+    rust_explorer::resident_folders(enable);
     let Ok(exe) = std::env::current_exe() else { return };
     let line = format!("\"{}\" {FILES} \"%1\"", exe.display());
     let mut changed = false;

@@ -3,7 +3,7 @@
 //! service, and calls `IShellView::SelectItem`. Everything else the shell might ask for answers "not implemented".
 //!
 //! Only a window that already exists when the app calls is found: when there is none, Windows starts the folder's handler and
-//! waits 20 s for a window of its own that never comes. So the always-running desktop process also registers stand-ins for
+//! waits 20 s for a window of its own that never comes. The bar can therefore register stand-ins for
 //! the common folders (Downloads...); their `SelectItem` opens a real window on the file.
 use std::{cell::RefCell, ffi::c_void, os::windows::ffi::OsStrExt, path::{Path, PathBuf}, sync::Mutex};
 use windows::{core::*, Win32::{Foundation::*, System::{Com::*, Ole::*, Variant::*}, UI::{Controls::*, Shell::{Common::ITEMIDLIST, *}, WindowsAndMessaging::*}}};
@@ -72,17 +72,149 @@ fn register(hwnd: isize) {
     }
 }
 
-/// The always-running desktop process: stand-ins for `dirs`, so "Show in folder" there opens a window on the file.
-pub fn register_resident(dirs: &[PathBuf]) {
-    // the shell may bring this window to the front; a hidden one on its own keeps the desktop where it is
-    let h = unsafe { CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("STATIC"), w!(""), WS_POPUP, 0, 0, 0, 0, None, None, None, None) };
-    if let Ok(h) = h {
-        for dir in dirs {
-            for desktop_pidl in [false, true] {
-                let _ = add(h.0 as isize, dir, true, desktop_pidl);
+/// Keep the STA and its message pump off the bar's UI thread. An auto-reset event
+/// survives nested COM message loops and coalesces notifications from Explorer.
+mod resident {
+    use super::*;
+    use std::{ptr, sync::Arc, thread::{self, JoinHandle}};
+    use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::{CreateEventW, SetEvent}, UI::WindowsAndMessaging as wm};
+
+    struct Wake(isize);
+    impl Wake {
+        fn new() -> Option<Self> {
+            let h = unsafe { CreateEventW(ptr::null(), 0, 0, ptr::null()) };
+            (!h.is_null()).then(|| Self(h as isize))
+        }
+        fn signal(&self) { unsafe { SetEvent(self.0 as _); } }
+    }
+    impl Drop for Wake {
+        fn drop(&mut self) { unsafe { CloseHandle(self.0 as _); } }
+    }
+
+    thread_local! { static READY: std::cell::Cell<isize> = const { std::cell::Cell::new(0) }; }
+    struct Service { wake: Arc<Wake>, worker: JoinHandle<()> }
+    static SERVICE: Mutex<Option<Service>> = Mutex::new(None);
+
+    /// Only the active apartment may launch a selection. A slow old registration
+    /// can finish after the user turned this off and even back on.
+    fn current() -> bool {
+        SERVICE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| s.worker.thread().id() == thread::current().id())
+    }
+
+    pub(super) fn change(enabled: Option<bool>) {
+        let mut service = SERVICE.lock().unwrap_or_else(|e| e.into_inner());
+        if enabled == Some(false) {
+            if let Some(old) = service.take() { old.wake.signal(); }
+            return;
+        }
+        if let Some(s) = service.as_ref() {
+            if !s.worker.is_finished() {
+                if enabled.is_none() { s.wake.signal(); }
+                return;
             }
+        } else if enabled.is_none() {
+            return; // Explorer restarted while the setting was off.
+        }
+        let Some(wake) = Wake::new().map(Arc::new) else { return };
+        let signal = wake.clone();
+        if let Ok(worker) = thread::Builder::new().name("folder selection".into()).spawn(move || serve(signal)) {
+            *service = Some(Service { wake, worker });
         }
     }
+
+    fn local(path: &Path) -> bool {
+        use std::path::{Component, Prefix};
+        path.is_absolute() && matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+    }
+
+    fn folders() -> Vec<PathBuf> {
+        let mut seen = std::collections::HashSet::new();
+        [&FOLDERID_Desktop, &FOLDERID_Downloads, &FOLDERID_Documents, &FOLDERID_Pictures, &FOLDERID_Music, &FOLDERID_Videos]
+            .into_iter().filter_map(crate::sh::known_dir)
+            .filter(|p| local(p) && seen.insert(norm_dir_key(&p.to_string_lossy()))).collect()
+    }
+
+    fn serve(signal: Arc<Wake>) {
+        if unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_err() { return; }
+        let event = signal.0 as windows_sys::Win32::Foundation::HANDLE;
+        while current() {
+            let Some(window) = stand_ins(&folders()) else { break };
+            READY.set(window.0 as isize);
+            let refresh = loop {
+                if !current() { break false; }
+                match unsafe { wm::MsgWaitForMultipleObjectsEx(1, &event, u32::MAX, wm::QS_ALLINPUT, wm::MWMO_INPUTAVAILABLE) } {
+                    0 => break true,
+                    1 => unsafe {
+                        let mut m: wm::MSG = std::mem::zeroed();
+                        if wm::PeekMessageW(&mut m, ptr::null_mut(), 0, 0, wm::PM_REMOVE) != 0 {
+                            if m.message == wm::WM_QUIT { break false; }
+                            wm::DispatchMessageW(&m);
+                        }
+                    },
+                    _ => break false,
+                }
+            };
+            READY.set(0);
+            revoke();
+            unsafe { let _ = DestroyWindow(window); }
+            if !refresh { break; }
+        }
+        unsafe { CoUninitialize(); }
+    }
+
+    // Accept a single filesystem child of the registered directory. No shell
+    // namespaces, device paths, alternate streams or paths outside that folder.
+    fn child(path: &Path, dir: &str) -> bool {
+        local(path) && path.parent().is_some_and(|parent| norm_dir_key(&parent.to_string_lossy()) == norm_dir_key(dir))
+            && path.file_name().and_then(|n| n.to_str()).is_some_and(|s| !s.contains(['"', ':', '\0']))
+    }
+
+    pub(super) fn select(hwnd: isize, path: &Path, dir: &str) -> Result<()> {
+        if hwnd == 0 || READY.get() != hwnd || !current() || !child(path, dir) { return Err(E_INVALIDARG.into()); }
+        // This process is the bar, so launch::own() would lack the --files switch.
+        // Pass the path as data in its own argument, never through the shell.
+        let exe = std::env::current_exe().map_err(|_| E_FAIL)?;
+        std::process::Command::new(exe).args(["--files", "--select"]).arg(path).spawn().map_err(|_| E_FAIL)?;
+        Ok(())
+    }
+
+    #[test]
+    fn resident_selection_is_a_child_not_a_command() {
+        let ok = |s: &str| child(Path::new(s), r"C:\Downloads\");
+        assert!(ok(r"c:\downloads\中文, & --new-window.txt") && ok(r"C:\Downloads\--bin"));
+        for bad in [r"\\server\share\file", r"\\?\C:\Downloads\file", r"C:\Downloads\..\evil", r"C:\Downloads\sub\x",
+                    r"C:\Downloads\file:stream", r#"C:\Downloads\evil" --tasks"#, r"shell:AppsFolder", "--desktop", ""] {
+            assert!(!ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn resident_updates_are_coalesced() {
+        use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Threading::WaitForSingleObject};
+        let wake = Wake::new().unwrap();
+        let wait = || unsafe { WaitForSingleObject(wake.0 as _, 0) };
+        assert_eq!(wait(), WAIT_TIMEOUT);
+        wake.signal();
+        wake.signal();
+        assert_eq!(wait(), WAIT_OBJECT_0);
+        assert_eq!(wait(), WAIT_TIMEOUT);
+    }
+}
+
+/// Enable or revoke common-folder registrations without replacing the Windows desktop.
+pub fn resident_folders(enable: bool) { resident::change(Some(enable)); }
+/// The new Explorer instance needs its own cookies.
+pub fn refresh_resident_folders() { resident::change(None); }
+
+pub fn register_resident(dirs: &[PathBuf]) { let _ = stand_ins(dirs); }
+fn stand_ins(dirs: &[PathBuf]) -> Option<HWND> {
+    let h = unsafe { CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("STATIC"), w!(""), WS_POPUP | WS_DISABLED, 0, 0, 0, 0, None, None, None, None) }.ok()?;
+    for dir in dirs {
+        for desktop_pidl in [false, true] {
+            let _ = add(h.0 as isize, dir, true, desktop_pidl);
+        }
+    }
+    Some(h)
 }
 
 /// The window now shows `dir`: the shell matches later requests against it.
@@ -209,16 +341,24 @@ impl IShellView_Impl for View_Impl {
     fn AddPropertySheetPages(&self, _: u32, _: LPFNSVADDPROPSHEETPAGE, _: LPARAM) -> Result<()> { nope() }
     fn SaveViewState(&self) -> Result<()> { Ok(()) }
     fn SelectItem(&self, pidl: *const ITEMIDLIST, _flags: u32) -> Result<()> {
-        let path = item_path(pidl, &cur(&self.dir)).ok_or(E_FAIL)?;
-        if self.resident { crate::startup::on_resident_select(&path, &cur(&self.dir))?; }
-        else { crate::wm::SHELL_SELECT.post(self.hwnd, path).map_err(|_| E_FAIL)?; }
-        Ok(())
+        if pidl.is_null() { return Err(E_INVALIDARG.into()); }
+        // Resolving the PIDL can pump COM messages. Don't recursively open a second window.
+        thread_local! { static PICKING: RefCell<()> = const { RefCell::new(()) }; }
+        PICKING.with(|picking| {
+            let _guard = picking.try_borrow_mut().map_err(|_| E_FAIL)?;
+            let dir = cur(&self.dir);
+            let host = self.resident && winrust_common::launch::mode().is_none();
+            let path = item_path(pidl, &dir, host).ok_or(E_FAIL)?;
+            if host { resident::select(self.hwnd, &path, &dir) }
+            else if self.resident { crate::startup::on_resident_select(&path, &dir) }
+            else { crate::wm::SHELL_SELECT.post(self.hwnd, path).map_err(|_| E_FAIL.into()) }
+        })
     }
     fn GetItemObject(&self, _: &_SVGIO, _: *const GUID, _: *mut *mut c_void) -> Result<()> { nope() }
 }
 
 /// The file system path of the item the shell sent: relative to the folder we showed (or absolute).
-fn item_path(pidl: *const ITEMIDLIST, dir: &str) -> Option<PathBuf> {
+fn item_path(pidl: *const ITEMIDLIST, dir: &str, strict: bool) -> Option<PathBuf> {
     let name = |p: *const ITEMIDLIST| unsafe {
         let s = SHGetNameFromIDList(p, SIGDN_FILESYSPATH).ok()?;
         let r = s.to_string().ok();
@@ -236,12 +376,13 @@ fn item_path(pidl: *const ITEMIDLIST, dir: &str) -> Option<PathBuf> {
         let mut base = std::ptr::null_mut();
         SHParseDisplayName(PCWSTR(w.as_ptr()), None, &mut base, 0, None).ok().and_then(|_| {
             let abs = ILCombine(Some(base), Some(pidl));
-            let p = name(abs);
+            let p = (!abs.is_null()).then(|| name(abs)).flatten();
             ILFree(Some(abs));
             CoTaskMemFree(Some(base as *const c_void));
             p
         })
     };
+    if strict { return joined; }
     joined
         .filter(|p| p.parent().is_some_and(|d| norm_dir_key(&d.to_string_lossy()) == dir_key) || p.exists())
         .or_else(|| name(pidl))

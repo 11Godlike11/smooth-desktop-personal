@@ -1,6 +1,7 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 use super::*;
 mod events;
+mod handoff;
 pub(crate) use events::dispatch_loop_key;
 
 pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -138,29 +139,14 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                 0
             }
             WM_PAINT if !desk() => { ui::paint_status(h); 0 }
-            WM_COPYDATA if !desk() => {
-                let c = &*(lp as *const windows_sys::Win32::System::DataExchange::COPYDATASTRUCT);
-                if (c.dwData != TAB_MAGIC && c.dwData != TAB_MOVE_MAGIC) || c.lpData.is_null() { return 0; }
-                keep_open(h);
-                let s: Vec<u16> = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize).as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
-                let s = String::from_utf16_lossy(&s);
-                if c.dwData == TAB_MOVE_MAGIC {
-                    let Some((slot, dir)) = parse_tab_move(&s) else { return 0 };
-                    // later: a slow folder must not hold up the sender
-                    PostMessageW(h, WM_TAB_MOVE, Box::into_raw(Box::new((slot, dir))) as usize, 0);
-                    return 1;
-                }
-                // later: a slow folder must not hold up the sender
-                let _ = wm::TAB.post(h as isize, s);
-                1
-            }
+            WM_COPYDATA if !desk() => handoff::receive(h, lp),
             WM_TAB_DRAG if !desk() => {
                 let (sx, sy) = (wp as isize as i32, lp as i32);
                 ui::remote_tab_drag(h, sx, sy).map_or(0, |slot| slot as isize + 1)
             }
             WM_TAB_DRAG_LEAVE if !desk() => { ui::clear_remote_tab_drag(h); 0 }
             WM_TAB_MOVE => {
-                let (slot, dir) = *Box::from_raw(wp as *mut (usize, PathBuf));
+                let (slot, dir) = handoff::MOVE_TAB.take(wp);
                 ui::clear_remote_tab_drag(h);
                 tab_insert(h, slot, dir, true);
                 split::front(h);
@@ -180,6 +166,10 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             WM_TAB => {
                 let s = wm::TAB.take(wp);
                 if let Some((dir, name)) = parse_tab(s.strip_suffix('\0').unwrap_or(&s)) {
+                    if let Some(n) = name.as_deref().filter(|n| handoff::can_reuse(&dir, n)) {
+                        shell_select(h as isize, dir.join(n));
+                        return 0;
+                    }
                     tab_open_front(h, dir, move || if let Some(n) = name { select_row(&n) });
                     if IsIconic(h) != 0 { ShowWindow(h, SW_RESTORE); }
                     winrust_common::fg::force(h); // a plain SetForegroundWindow is refused when the asking app is not in front (#272)

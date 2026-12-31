@@ -44,7 +44,7 @@ pub fn launch(tools: &Tools, target: &str) {
             return;
         }
     }
-    util::open(target);
+    if !crate::folders::destination(tools, target) { util::open(target); }
 }
 
 /// Whether an entry of a menu is done at once, without a window or a panel that would want the keyboard.
@@ -187,8 +187,11 @@ impl App {
             Act::Jump(exe, args) => {
                 self.expect();
                 self.close(false);
+                let tools = self.st.cfg.tools.clone();
                 util::thread("launch", move || {
-                    util::run(&exe, &args, false);
+                    if !crate::folders::command(&tools, &exe, &args) {
+                        util::run(&exe, &args, false);
+                    }
                 });
             }
             Act::Document(id, file) => self.open_files(id, vec![file]),
@@ -922,9 +925,11 @@ impl App {
         util::thread("launch", move || {
             if let Some(p) = profile {
                 let (program, args) = p.start();
-                util::run(&program, &args, admin);
+                if admin || !crate::folders::command(&tools, &program, &args) { util::run(&program, &args, admin); }
             } else if let Some(target) = part.filter(|_| !admin) {
                 launch(&tools, &target);
+            } else if !admin && crate::folders::destination(&tools, &id) {
+                return;
             } else if let Err(why) = apps::launch(&id, admin) {
                 if why.code() != windows::Win32::Foundation::ERROR_CANCELLED.to_hresult() {
                     link.send(crate::jobs::Msg::Refused(id, why.message()));
@@ -939,7 +944,9 @@ impl App {
         self.starts(&id);
         let exe = self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.exe.clone()).unwrap_or_default();
         let (link, name, profile) = (self.link.clone(), self.st.app_name(&id), self.st.profile(&id).cloned());
+        let tools = self.st.cfg.tools.clone();
         util::thread("open", move || {
+            if crate::folders::document(&tools, &id, &files) { return; }
             let opened =
                 if let Some((program, own)) = profile.map(|p| p.start()) { util::run(&program, &smooth_core::tasks::arguments(&own, &files), false) } else { apps::open_files(&id, &exe, &files) };
             if !opened {

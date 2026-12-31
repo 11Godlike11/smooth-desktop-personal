@@ -28,6 +28,7 @@ mod jobs; // our own copier, ZIP packer, ZIP/7z unpacker (background, progress i
 mod in_use; mod exact; // exact: files whose name an ordinary path cannot say
 mod ask_box; // our questions and notices, in place of the white boxes of Windows
 mod progress; // the Windows 11 style file-operation dialog: percentage, speed, remaining time, Pause / Resume and Cancel
+pub use shellwin::{refresh_resident_folders, resident_folders};
 mod shellwin; // registers the window as a shell window: "Show in folder" from other apps selects the file
 pub use menu::shared as shared_menu;
 mod menu; // the folder's own menu, painted in our colours
