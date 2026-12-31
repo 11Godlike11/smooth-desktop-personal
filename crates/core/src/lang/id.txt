@@ -1044,3 +1044,7 @@ Checks the personal GitHub repository when this calendar is active = Checks the 
 Same height for all islands = Same height for all islands
 Keep extra space for notifications = Keep extra space for notifications
 Smooth is installed = Smooth is installed
+Highlight icons while pointing = Sorot ikon saat ditunjuk
+Typing in a folder = Saat mengetik di folder
+Jumps to the name = Lompat ke nama
+Filters the folder = Filter folder

@@ -1044,3 +1044,7 @@ Checks the personal GitHub repository when this calendar is active = 使用中�
 Same height for all islands = 统一胶囊高度
 Keep extra space for notifications = 通知展开时仍会自动增高
 Smooth is installed = 已安装 Smooth Desktop 自用版
+Highlight icons while pointing = 指向图标时高亮显示
+Typing in a folder = 在文件夹中键入时
+Jumps to the name = 跳转到名称
+Filters the folder = 筛选文件夹

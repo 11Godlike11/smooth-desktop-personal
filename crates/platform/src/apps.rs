@@ -619,6 +619,29 @@ fn packaged(id: &str, files: &[String], args: &str) -> Result<()> {
 pub fn starts_something(file: &str) -> bool {
     Path::new(file).extension().is_some_and(|e| ["exe", "lnk", "url", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
+/// Keep document and folder links out of Start. The bar keeps its existing file shortcut rules.
+pub fn start_link(file: &str, s: &Shortcut) -> bool {
+    let ext = |p: &str| Path::new(p).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    match ext(file).as_str() {
+        "exe" | "appref-ms" => true,
+        "url" => s.id.starts_with(STEAM),
+        "lnk" => {
+            let target = if s.program.is_empty() { &s.id } else { &s.program };
+            !target.is_empty() && ((!Path::new(target).is_absolute() && !target.contains("://"))
+                || matches!(ext(target).as_str(), "exe" | "com" | "bat" | "cmd" | "msc"))
+        }
+        _ => false,
+    }
+}
+#[test]
+fn start_links_exclude_web_and_folder_shortcuts() {
+    let link = |id: &str| Shortcut { id: id.into(), ..Default::default() };
+    assert!(start_link("game.url", &link(&format!("{STEAM}123"))));
+    assert!(start_link("App.LNK", &link(r"C:\Test.EXE")));
+    assert!(!start_link("folder.lnk", &link(r"C:\Pictures")));
+    assert!(!start_link("site.url", &link("https://example.com/")));
+    assert!(!start_link("readme.lnk", &link(r"C:\readme.txt")));
+}
 /// What is behind such a file. A program is its own shortcut.
 pub fn shortcut(file: &str) -> Shortcut {
     let program = file.to_lowercase().ends_with(".exe").then(|| file.to_string());

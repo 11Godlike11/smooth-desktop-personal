@@ -148,6 +148,7 @@ pub(super) fn rename_new(name: Option<String>) {
 // dialogs and undo, but never wait for PerformOperations in the browser's message loop.
 
 mod as_admin;
+mod beside;
 mod folder;
 pub(super) use folder::{folder_program, folder_program_label, switch_folder_program};
 mod from_zip;
@@ -244,6 +245,7 @@ pub(super) fn shell_open(h: HWND, p: PathBuf) {
     // as the argument of "open", so the default verb opened an empty Player and left the menu loop stuck.
     let hw = h as usize; // HWND is not Send
     let path = p;
+    let order = (SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed));
     let (on_desk, request) = (desk(), wm::NETWORK_NAV.current());
     std::thread::spawn(move || unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
@@ -259,6 +261,8 @@ pub(super) fn shell_open(h: HWND, p: PathBuf) {
                 return;
             }
             open::OpenPlan::RunAs => open::shell_execute_path(hw as HWND, &path, None, true),
+            // its program can go on to the files beside it, in the order they have here (#58)
+            open::OpenPlan::Open if beside::has_neighbours(&path) && beside::open(&path, order.0, order.1) => {}
             open::OpenPlan::Open => open::shell_execute_path(hw as HWND, &path, None, false),
         }
         // an unassociated file makes Windows show its "How do you want to open this file?" chooser, which lands partly off

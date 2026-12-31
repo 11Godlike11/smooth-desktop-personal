@@ -44,6 +44,12 @@ pub static GITHUB: Turn = Turn(AtomicU64::new(0));
 pub static METER: Turn = Turn(AtomicU64::new(0));
 pub static DOCUMENTS: Turn = Turn(AtomicU64::new(0));
 
+#[derive(Debug, PartialEq)]
+pub enum PinTo {
+    Start,
+    Bar(Option<String>),
+}
+
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
 pub enum Msg {
     /// What is pinned in the Start menu of Windows, if it tells.
@@ -90,7 +96,7 @@ pub enum Msg {
     /// An app with that name could not open what was dropped on it.
     NotOpened(String),
     /// To be pinned to the bar behind that app, or first of all.
-    Dropped(Vec<smooth_core::tasks::Shortcut>, Option<String>),
+    Dropped(Vec<smooth_core::tasks::Shortcut>, PinTo, Vec<String>),
     /// A file that could not be written.
     NotSaved(PathBuf),
     Icon(String, Option<Pixels>),

@@ -315,7 +315,7 @@ pub struct App {
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Another program's file or text hangs on it, over our windows.
-    pub dropping: bool,
+    pub dropping: Option<crate::drop::Load>,
     /// The list whose edge it is at.
     pub edge: Option<(isize, Slot)>,
     /// The window that is shown whole while pointing at its preview, or 0 for the desktop.
@@ -534,7 +534,7 @@ impl App {
             blinks: Default::default(),
             hover: None,
             edge: None,
-            dropping: false,
+            dropping: None,
             peeked: None,
             pointer: None,
             last: (0, 0),
@@ -1820,7 +1820,14 @@ impl App {
                 self.show(&id);
             }
             Msg::NotOpened(name) => self.say(tr("That did not work"), &name),
-            Msg::Dropped(all, after) => self.pin_dropped(&all, after.as_deref()),
+            Msg::Dropped(all, to, others) => {
+                if !all.is_empty() {
+                    self.pin_dropped(&all, to);
+                }
+                if !others.is_empty() {
+                    self.keep(StashKind::Files(others));
+                }
+            }
             Msg::Icon(k, p) => {
                 // Whatever is still in use will be asked for again.
                 if st.icons.borrow().len() > 500 {
@@ -2523,7 +2530,7 @@ impl App {
     }
 
     /// Pin what was dropped between the apps to that place.
-    fn pin_dropped(&mut self, all: &[smooth_core::tasks::Shortcut], after: Option<&str>) {
+    fn pin_dropped(&mut self, all: &[smooth_core::tasks::Shortcut], to: jobs::PinTo) {
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let shared = shared(&st.apps);
@@ -2533,7 +2540,10 @@ impl App {
                 ids.push(id);
             }
         }
-        smooth_core::tasks::put(&mut st.order, &ids, after);
+        let jobs::PinTo::Bar(after) = to else {
+            return self.arrange(|pins| ids.iter().for_each(|id| pins.set_pin(id, true)));
+        };
+        smooth_core::tasks::put(&mut st.order, &ids, after.as_deref());
         let pins = st.order.iter().filter(|o| ids.contains(o) || st.pins().contains(o)).cloned().collect();
         let order = smooth_core::layout::reorder(&st.cfg.bar.app_order, &st.order);
         self.set(|c| {
@@ -3002,7 +3012,7 @@ impl App {
         }
     }
     /// Have ready what a panel is going to show.
-    fn prepare(&mut self, w: &What) {
+    pub(crate) fn prepare(&mut self, w: &What) {
         self.watch(Some(w));
         self.st.mixer = false;
         if self.st.reads.is_none() && matches!(w, What::Clips | What::Shot | What::Home | What::ClockHome) {
@@ -3723,7 +3733,7 @@ impl App {
                 || self.shown.menu.is_some()
                 || self.st.timer.is_some()
                 || self.in_tray_menu()
-                || self.dropping
+                || self.dropping.is_some()
                 || self.taking.is_some()
                 || self.sketch.is_some()
                 || self.pasting.is_some()
@@ -3860,6 +3870,14 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.tools.typing_filters != now.tools.typing_filters && !self.run.trial {
+            // WinRust reloads the file in a separate process when notified.
+            self.save();
+            smooth_platform::util::thread("folder-setting", || {
+                smooth_core::store::finish_writing();
+                crate::parts::restyle();
+            });
+        }
         if was.look != now.look || was.general.language != now.general.language || was.bar.round_icons != now.bar.round_icons || was.bar.separate_capsules != now.bar.separate_capsules {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);

@@ -1045,3 +1045,7 @@ Checks the personal GitHub repository when this calendar is active = Checks the 
 Same height for all islands = Same height for all islands
 Keep extra space for notifications = Keep extra space for notifications
 Smooth is installed = Smooth is installed
+Highlight icons while pointing = Markera ikoner under pekaren
+Typing in a folder = När du skriver i en mapp
+Jumps to the name = Gå till namnet
+Filters the folder = Filtrera mappen

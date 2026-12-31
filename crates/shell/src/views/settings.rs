@@ -349,6 +349,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "general.replace_taskbar",
             "games.step_aside",
             "tools.own_files",
+            "tools.typing_filters",
             "tools.own_tasks",
             "tools.redirect_folders",
             "tools.task_manager",
@@ -443,6 +444,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.recent",
             "bar.titles",
             "bar.labels",
+            "bar.app_glow",
             "bar.jumps",
             "bar.badges",
             "bar.previews",
@@ -587,6 +589,7 @@ fn stand_ins(l: &mut List) {
         l.toggle(tr("File manager"), "Win + E", tools.own_files, |c| c.tools.own_files ^= true);
         if tools.own_files {
             use crate::parts::Space;
+            l.pick(tr("Typing in a folder"), "", picks!(tools.typing_filters, tools.typing_filters; tr("Jumps to the name") => false, tr("Filters the folder") => true));
             let now = crate::parts::space();
             let sub = match now {
                 Space::Both => tr("A tap keeps it open, holding shows it until you let go"),
@@ -1017,6 +1020,7 @@ fn apps(l: &mut List) {
     let n = cfg.bar.recent;
     l.amount(tr("Recently used apps"), &n.to_string(), n as f32 / Bar::RECENT_MAX as f32, Slide::Recent);
     l.toggle(tr("Recycle Bin"), tr("Behind the apps, to drop files on"), cfg.bar.recycle_bin, |c| c.bar.recycle_bin ^= true);
+    l.toggle(tr("Highlight icons while pointing"), "", cfg.bar.app_glow, |c| c.bar.app_glow ^= true);
     l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
     l.toggle(tr("What apps offer in their menu"), tr("Recent folders and the like, on a right click"), cfg.bar.jumps, |c| c.bar.jumps ^= true);
     l.toggle(tr("Show badges on apps"), tr("Such as unread messages, or how far a copy is"), cfg.bar.badges, |c| c.bar.badges ^= true);

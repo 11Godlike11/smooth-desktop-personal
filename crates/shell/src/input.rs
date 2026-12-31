@@ -2,7 +2,7 @@
 use crate::acts::At;
 use crate::app::{App, Tick};
 use crate::drop::{self, Does, Hint, Load};
-use crate::jobs::Msg;
+use crate::jobs::{Msg, PinTo};
 use crate::layout::GAP;
 use crate::overlay::{in_the_middle, stays_open, Cargo, Panel, Side, Slot};
 use crate::state::*;
@@ -96,11 +96,15 @@ fn reach(st: &State, monitor: isize, slot: Slot, act: &Act) -> Option<Reach> {
         _ => None,
     }
 }
+fn start_target(load: Load, slot: Slot, act: Option<&Act>, panel: Option<&What>) -> bool {
+    load == Load::Programs && (matches!(panel, Some(What::Start))
+        || matches!((slot, act), (Slot::Bar(_), Some(Act::Toggle(What::Start)))))
+}
 /// What becomes of files that are let go there. The stash gets what has no such place.
 #[derive(Debug, PartialEq)]
 enum Goal {
     /// On the bar, behind this app or first of all.
-    Pin(Option<String>),
+    Pin(PinTo),
     Open(String),
     Bin,
 }
@@ -144,7 +148,7 @@ impl App {
             }
             Ev::Leave(h) => {
                 // Automatic checks only pretend to have a pointer, so Windows says it is not here.
-                if matches!(self.grab, Grab::None) && !self.run.hands_off && !self.dropping {
+                if matches!(self.grab, Grab::None) && !self.run.hands_off && self.dropping.is_none() {
                     if let Some(n) = self.index(h) {
                         self.point(n, None);
                     }
@@ -533,8 +537,14 @@ impl App {
     /// Tooltips, and pictures of an app's windows when pointing at it.
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
         self.hide_tip();
-        if self.dropping {
-            let to = hit.zip(spot).and_then(|((w, slot, _), s)| reach(&self.st, self.screens[self.index(w)?].m.id, slot, &s.0));
+        if let Some(load) = self.dropping {
+            let to = hit.zip(spot).and_then(|((w, slot, _), s)| {
+                let screen = &self.screens[self.index(w)?];
+                if start_target(load, slot, Some(&s.0), screen.surface(slot).map(|s| &s.what)) {
+                    return (self.panel() != Some(&What::Start)).then_some(Reach::Panel(What::Start));
+                }
+                reach(&self.st, screen.m.id, slot, &s.0)
+            });
             if to.is_some() {
                 self.after(Tick::Tip, 450);
             }
@@ -596,7 +606,11 @@ impl App {
         }
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         let mon = self.screens[n].m.id;
-        if self.dropping {
+        if let Some(load) = self.dropping {
+            if start_target(load, slot, Some(&s.act), None) && self.panel() != Some(&What::Start) {
+                self.prepare(&What::Start);
+                return self.open_soft(What::Start, mon, r);
+            }
             // It comes forward, so that the file can be dropped there. Nothing is started or put away.
             match reach(&self.st, mon, slot, &s.act) {
                 Some(Reach::Panel(w)) => self.open_soft(w, mon, r),
@@ -649,7 +663,7 @@ impl App {
     fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let prior_text = self.text_click.take();
-        self.dropping = false;
+        self.dropping = None;
         if matches!(self.grab, Grab::Window | Grab::Tray | Grab::Start { .. } | Grab::Island(..) | Grab::App(..)) {
             // Any other button means "never mind".
             win::capture(None);
@@ -2388,11 +2402,12 @@ impl App {
                 self.last = (sx, sy);
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
-                self.dropping = true;
+                self.dropping = Some(load);
                 self.point(n, Some((x, y)));
                 drop::hint(self.goal(n, x, y, load).map(|g| match g {
                     Goal::Bin => Hint { does: Does::Move, text: tr("Recycle Bin").into() },
-                    Goal::Pin(_) => Hint { does: Does::Link, text: tr("Pin to the bar").into() },
+                    Goal::Pin(PinTo::Start) => Hint { does: Does::Link, text: tr("Pin to Start").into() },
+                    Goal::Pin(PinTo::Bar(_)) => Hint { does: Does::Link, text: tr("Pin to the bar").into() },
                     Goal::Open(id) => Hint { does: Does::Copy, text: tr("Open with {}").replace("{}", &self.st.app_name(&id)) },
                 }));
                 let on_pill = load != Load::Other && matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
@@ -2406,7 +2421,7 @@ impl App {
             }
             None => {
                 self.point(n, None);
-                self.dropping = false;
+                self.dropping = None;
                 self.after(Tick::Unhover, 350)
             }
         }
@@ -2418,12 +2433,15 @@ impl App {
         if files && matches!(on, Some(Act::Url(to)) if to == crate::views::bar::BIN) {
             return Some(Goal::Bin);
         }
+        if start_target(load, slot, on, self.screens[n].surface(slot).map(|s| &s.what)) {
+            return Some(Goal::Pin(PinTo::Start));
+        }
         if load == Load::Programs && slot == Slot::Bar(Island::Apps) && self.is_island(n, slot) && !self.st.cfg.bar.locked {
             let s = self.screens[n].surface(slot)?;
             let along = |p: (f32, f32)| self.screens[n].edge.turn(p).0;
             let at = along((x - s.rect.x, y - s.rect.y));
             let mut before = s.page.out.spots.iter().filter(|p| along(p.r.center_point()) < at).filter_map(|p| p.act.app().cloned());
-            return Some(Goal::Pin(before.next_back()));
+            return Some(Goal::Pin(PinTo::Bar(before.next_back())));
         }
         on?.app().filter(|id| files && apps::opens_files(id)).map(|id| Goal::Open(id.clone()))
     }
@@ -2447,9 +2465,20 @@ impl App {
         match goal.filter(|_| !files.is_empty()) {
             Some(Goal::Bin) => return self.recycle(files),
             Some(Goal::Open(id)) => return self.open_files(id, files),
-            Some(Goal::Pin(after)) => {
+            Some(Goal::Pin(to)) => {
                 let link = self.link.clone();
-                util::thread("shortcuts", move || link.send(Msg::Dropped(files.iter().map(|f| apps::shortcut(f)).collect(), after)));
+                util::thread("shortcuts", move || {
+                    let (mut pins, mut others) = (vec![], vec![]);
+                    for file in files {
+                        let shortcut = apps::shortcut(&file);
+                        if to == PinTo::Start && !apps::start_link(&file, &shortcut) {
+                            others.push(file);
+                        } else {
+                            pins.push(shortcut);
+                        }
+                    }
+                    link.send(Msg::Dropped(pins, to, others));
+                });
                 return self.later(Tick::Unhover, 350);
             }
             None => {}
@@ -2631,6 +2660,16 @@ mod tests {
         assert!(!clicked_again(at, (540, 300), soon, true));
     }
 
+    #[test]
+    fn only_programs_pin_to_the_logo_or_start_panel() {
+        let logo = Slot::Bar(Island::Start);
+        let act = Act::Toggle(What::Start);
+        assert!(start_target(Load::Programs, logo, Some(&act), None));
+        assert!(start_target(Load::Programs, Slot::Pop, None, Some(&What::Start)));
+        assert!(!start_target(Load::Files, logo, Some(&act), None));
+        assert!(!start_target(Load::Programs, Slot::Bar(Island::Apps), None, None));
+        assert!(!start_target(Load::Programs, Slot::Pop, None, Some(&What::Clips)));
+    }
     #[test]
     fn a_dragged_file_brings_one_window_forward_or_offers_all() {
         let look = util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };

@@ -90,7 +90,7 @@ impl App {
         }
         // All Smooth entry points share the same restore list. Never retry a
         // failed press via Explorer when its taskbar is under our control.
-        let ok = if self.st.cfg.general.replace_taskbar { desks::show_desktop(&self.st.desks, !self.dropping) } else { taskbar::toggle_desktop() };
+        let ok = if self.st.cfg.general.replace_taskbar { desks::show_desktop(&self.st.desks, self.dropping.is_none()) } else { taskbar::toggle_desktop() };
         if !ok {
             self.say(tr("Show desktop"), tr("That did not work"));
         }

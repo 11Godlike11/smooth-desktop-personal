@@ -357,6 +357,8 @@ pub enum Tool {
 #[serde(default)]
 pub struct Tools {
     pub own_files: bool,
+    /// Filter the current WinRust folder as the user types instead of jumping to a prefix.
+    pub typing_filters: bool,
     pub own_tasks: bool,
     /// Optional per-user association while the program is running.
     pub redirect_folders: bool,
@@ -367,7 +369,7 @@ pub struct Tools {
 }
 impl Default for Tools {
     fn default() -> Self {
-        Self { own_files: true, own_tasks: true, redirect_folders: false, task_manager: String::new(), file_manager: String::new(), settings: String::new() }
+        Self { own_files: true, typing_filters: false, own_tasks: true, redirect_folders: false, task_manager: String::new(), file_manager: String::new(), settings: String::new() }
     }
 }
 
@@ -554,6 +556,7 @@ pub struct Bar {
     pub round_icons: bool,
     /// Behind the apps.
     pub recycle_bin: bool,
+    pub app_glow: bool,
     pub middle_click_closes: bool,
     pub several: Several,
     pub wheel: Wheel,
@@ -1268,6 +1271,7 @@ impl Default for Bar {
             hop: true,
             round_icons: false,
             recycle_bin: false,
+            app_glow: true,
             middle_click_closes: false,
             several: Several::Next,
             wheel: Wheel::Nothing,
@@ -1663,6 +1667,16 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn folder_filter_and_hover_preserve_old_settings() {
+        let old = Config::parse("[tools]\nown_files = true\n[bar]\nlabels = false");
+        assert!(!old.tools.typing_filters && old.bar.app_glow);
+        let mut cfg = old.clone();
+        cfg.tools.typing_filters = true;
+        cfg.bar.app_glow = false;
+        assert_eq!(Config::parse(&cfg.text().unwrap()), cfg);
+        assert_eq!(cfg.reset(&["tools.typing_filters", "bar.app_glow"]), old);
+    }
     #[test]
     fn clipboard_placement_and_capture_keys_upgrade_independently() {
         let old = Config::parse("[general]\nclips_key = false");
