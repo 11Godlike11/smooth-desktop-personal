@@ -140,6 +140,19 @@ fn same_panel(a: &What, b: &What) -> bool {
     a == b || matches!((a, b), (What::Quick(_), What::Quick(_)) | (What::Windows(_), What::Windows(_)))
 }
 
+/// Move the islands of the group of the apps along the bar until the apps begin at `at` again, as far as there is room.
+fn keep_still(places: &mut [(Island, Rect)], edge: Edge, screen: (f32, f32), at: f32, margin: f32, with: impl Fn(Island) -> bool) {
+    let ends = |r: Rect| { let s = edge.seat(screen, r); (s.at, s.end()) };
+    let Some(now) = places.iter().find(|p| p.0 == Island::Apps).map(|p| ends(p.1).0) else { return };
+    let (lo, hi) = places.iter().filter(|p| with(p.0)).map(|p| ends(p.1)).fold((f32::MAX, f32::MIN), |a, e| (a.0.min(e.0), a.1.max(e.1)));
+    let (mut low, mut high) = (margin, edge.turn(screen).0 - margin);
+    for (a, b) in places.iter().filter(|p| !with(p.0)).map(|p| ends(p.1)) {
+        if b <= lo { low = low.max(b + layout::GAP) } else { high = high.min(a - layout::GAP) }
+    }
+    let by = (at - now).min((high - hi).max(0.0)).max((low - lo).min(0.0));
+    places.iter_mut().filter(|p| with(p.0)).for_each(|p| p.1 = edge.slide(p.1, ends(p.1).0 + by));
+}
+
 /// Keep the pivot at the point of invocation even if the screen edge forced
 /// the panel off-centre. The whole panel stays on the desktop side of the bar.
 fn pivot(st: &State, panel: &Panel, r: Rect) -> (f32, f32) {
@@ -276,6 +289,7 @@ impl Side {
 
 #[derive(Default, Clone)]
 pub struct Shown {
+    pub still: Option<isize>,
     pub panel: Option<Panel>,
     pub menu: Option<Panel>,
     pub tip: Option<Panel>,
@@ -551,14 +565,22 @@ impl Overlay {
         done.and(self.touch.tint(Self::glow(st)))
     }
 
+    fn kept_free(&self, st: &State) -> (i32, i32) {
+        let bar = &st.cfg.bar;
+        let gap = if bar.gap_around { (bar.distance * self.scale).round() as i32 } else { 0 };
+        let deep = if bar.reserve_space && st.hide_on(self.m.id) == smooth_core::config::Hide::Never {
+            (layout::strip(st) * self.scale).round() as i32
+        } else { gap };
+        (deep, gap)
+    }
     /// Keep maximised windows off the bar.
     pub fn reserve(&mut self, st: &State, on: bool) {
-        if !on {
+        let (deep, gap) = self.kept_free(st);
+        if !on || deep == 0 {
             self.forget_strip();
             return;
         }
-        let deep = (layout::strip(st) * self.scale).round() as i32;
-        self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, self.edge, deep);
+        self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, self.edge, deep, gap);
     }
     /// Reserve the strip again if Explorer dropped it from this screen's work area. As a new one, since the old one may still
     /// be on Explorer's list without counting.
@@ -567,9 +589,9 @@ impl Overlay {
         if self.strip.is_none() || !smooth_platform::taskbar::calm(Duration::from_secs(1)) {
             return;
         }
-        let deep = (layout::strip(st) * self.scale).round() as i32;
+        let (deep, gap) = self.kept_free(st);
         let Some(work) = smooth_platform::taskbar::work_area(self.m.id) else { return };
-        if ask_again(&mut self.strip_tries, smooth_platform::taskbar::strip_uncovered(work, &self.m, self.edge, deep)) {
+        if ask_again(&mut self.strip_tries, smooth_platform::taskbar::uncovered(work, &self.m, self.edge, deep, gap)) {
             self.strip = None;
             self.reserve(st, true);
         }
@@ -700,6 +722,12 @@ impl Overlay {
         let grown = panel.as_ref().and_then(|p| Some((owner(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let edge = self.edge;
         let mut places = arrange(st, &sh, &mut self.ctx, panel.as_ref(), grown);
+        if shown.still == Some(self.m.id) && grown.is_none() && shown.held.is_none() {
+            if let Some(old) = self.surface(Slot::Bar(Island::Apps)).map(|s| self.seat(s.rect)) {
+                keep_still(&mut places, edge, (self.ctx.w, self.ctx.h), old.at, st.cfg.bar.distance,
+                    |i| st.cfg.bar.zone(i) == st.cfg.bar.zone(Island::Apps));
+            }
+        }
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
         if let Some(what @ What::Quick(Quick::Tray | Quick::Main)) = panel.as_ref().map(|p| &p.what) {
             if let Some(x) = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == *what).map(|s| s.rect.x) {
@@ -1731,6 +1759,24 @@ fn pixels(r: Rect, scale: f32, (x, y): (i32, i32)) -> Option<[i16; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_apps_stay_under_the_pointer() {
+        let bar = |pill: f32| {
+            let x = 500.0 - pill / 2.0;
+            vec![(Island::Apps, rect(x - 208.0, 700.0, 200.0, 40.0)), (Island::Pill, rect(x, 700.0, pill, 40.0)), (Island::Status, rect(x + pill + 8.0, 700.0, 100.0, 40.0))]
+        };
+        let still = |mut v: Vec<(Island, Rect)>, w: f32, row: &dyn Fn(Island) -> bool| {
+            keep_still(&mut v, Edge::Bottom, (w, 748.0), bar(100.0)[0].1.x, 8.0, row);
+            v
+        };
+        let v = still(bar(160.0), 1000.0, &|_| true);
+        assert_eq!(v[0].1, bar(100.0)[0].1);
+        assert!(v.windows(2).all(|p| p[1].1.x - p[0].1.right() == 8.0));
+        // Not over the end of the screen, nor over what stands there.
+        assert_eq!(still(bar(160.0), 700.0, &|_| true)[2].1.right(), 692.0);
+        let end = |mut v: Vec<(Island, Rect)>| { v.push((Island::Tray, rect(700.0, 700.0, 200.0, 40.0))); v };
+        assert_eq!(still(end(bar(160.0)), 1000.0, &|i| i != Island::Tray)[2].1.right(), 692.0);
+    }
     #[test]
     fn an_icon_has_a_place_on_the_desktop() {
         let icon = rect(300.0, 20.0, 24.0, 24.0);

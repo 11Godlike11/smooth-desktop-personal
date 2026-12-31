@@ -1049,3 +1049,5 @@ Typing in a folder = ফোল্ডারে টাইপ করলে
 Jumps to the name = নামে যান
 Filters the folder = ফোল্ডার ফিল্টার করুন
 Show the pill only during media playback = শুধু মিডিয়া চলার সময় পিল দেখান
+Space around maximised windows = সর্বাধিক বড় করা উইন্ডোর চারপাশে ফাঁকা জায়গা
+Reverse the wheel for volume = ভলিউমের জন্য চাকার দিক উল্টান

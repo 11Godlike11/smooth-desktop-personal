@@ -1054,3 +1054,5 @@ Typing in a folder = En escriure en una carpeta
 Jumps to the name = Salta al nom
 Filters the folder = Filtra la carpeta
 Show the pill only during media playback = Mostra la píndola només durant la reproducció multimèdia
+Space around maximised windows = Espai al voltant de les finestres maximitzades
+Reverse the wheel for volume = Inverteix la roda per al volum

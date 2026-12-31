@@ -1049,3 +1049,5 @@ Typing in a folder = 在文件夹中键入时
 Jumps to the name = 跳转到名称
 Filters the folder = 筛选文件夹
 Show the pill only during media playback = 仅在播放媒体时显示胶囊
+Space around maximised windows = 最大化窗口四周留出间距
+Reverse the wheel for volume = 反转音量滚轮方向

@@ -1050,3 +1050,5 @@ Typing in a folder = Digitar numa pasta
 Jumps to the name = Vai para o nome
 Filters the folder = Filtra a pasta
 Show the pill only during media playback = Mostrar a pílula apenas durante a reprodução de mídia
+Space around maximised windows = Espaço em volta das janelas maximizadas
+Reverse the wheel for volume = Inverter a roda para o volume

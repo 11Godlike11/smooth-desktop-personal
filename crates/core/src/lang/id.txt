@@ -1049,3 +1049,5 @@ Typing in a folder = Saat mengetik di folder
 Jumps to the name = Lompat ke nama
 Filters the folder = Filter folder
 Show the pill only during media playback = Tampilkan kapsul hanya saat media diputar
+Space around maximised windows = Jarak di sekeliling jendela yang dimaksimalkan
+Reverse the wheel for volume = Balik arah roda gulir untuk volume

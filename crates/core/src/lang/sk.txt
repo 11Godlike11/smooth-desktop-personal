@@ -1052,3 +1052,5 @@ Typing in a folder = Pri písaní v priečinku
 Jumps to the name = Prejsť na názov
 Filters the folder = Filtrovať priečinok
 Show the pill only during media playback = Zobraziť kapsulu iba počas prehrávania médií
+Space around maximised windows = Medzera okolo maximalizovaných okien
+Reverse the wheel for volume = Obrátiť smer kolieska pre hlasitosť

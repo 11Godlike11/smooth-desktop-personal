@@ -1053,3 +1053,5 @@ Typing in a folder = Pri tipkanju u mapi
 Jumps to the name = Skoči na naziv
 Filters the folder = Filtriraj mapu
 Show the pill only during media playback = Prikaži kapsulu samo tijekom reprodukcije medija
+Space around maximised windows = Razmak oko maksimiziranih prozora
+Reverse the wheel for volume = Obrni smjer kotačića za glasnoću

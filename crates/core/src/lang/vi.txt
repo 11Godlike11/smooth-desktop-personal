@@ -1051,3 +1051,5 @@ Typing in a folder = Gõ trong thư mục
 Jumps to the name = Nhảy đến tên
 Filters the folder = Lọc thư mục
 Show the pill only during media playback = Chỉ hiện nút trung tâm khi đang phát nhạc hoặc video
+Space around maximised windows = Khoảng trống quanh cửa sổ phóng to
+Reverse the wheel for volume = Đảo chiều con lăn cho âm lượng

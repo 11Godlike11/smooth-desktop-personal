@@ -444,21 +444,26 @@ pub fn files(link: &Link, query: String, everything: bool) {
     let link = link.clone();
     let turn = QUERY.fetch_add(1, SeqCst) + 1;
     thread("files", move || {
-        const MAX: usize = 8;
+        const MAX: usize = 100;
+        let (only, words) = smooth_core::search::only(&query);
+        if only == smooth_core::search::Only::Apps { return; }
         // Something else may be typed in the meantime.
         let current = || QUERY.load(SeqCst) == turn;
-        if let Some(hits) = everything.then(|| os::files::everything(&query, MAX)).flatten() {
+        if let Some(hits) = everything.then(|| os::files::everything(&only, words, MAX)).flatten() {
             if current() {
                 link.send(Msg::Files(query, hits));
             }
             return;
         }
-        let mut hits = os::files::search(&query, MAX).unwrap_or_default();
+        let mut hits = os::files::search(&only, words, MAX).unwrap_or_default();
         if current() {
             link.send(Msg::Files(query.clone(), hits.clone()));
         }
+        if (8..MAX).contains(&hits.len()) && current() {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
         if hits.len() < MAX && current() {
-            let more = os::files::elsewhere(&query, MAX - hits.len());
+            let more = os::files::elsewhere(&only, words, MAX - hits.len());
             if !more.is_empty() && current() {
                 hits.extend(more);
                 link.send(Msg::Files(query, hits));

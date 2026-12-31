@@ -661,6 +661,11 @@ pub fn strip_rect(m: &crate::util::Monitor, edge: Edge, deep: i32) -> RECT {
     }
 }
 
+const EDGES: [Edge; 4] = [Edge::Bottom, Edge::Top, Edge::Left, Edge::Right];
+pub fn uncovered(work: (i32, i32, i32, i32), m: &crate::util::Monitor, edge: Edge, deep: i32, gap: i32) -> bool {
+    EDGES.iter().any(|e| strip_uncovered(work, m, *e, if *e == edge { deep } else { gap }))
+}
+
 /// Whether `work` (`left, top, right, bottom`) still overlaps the reserved edge strip.
 pub fn strip_uncovered(work: (i32, i32, i32, i32), m: &crate::util::Monitor, edge: Edge, deep: i32) -> bool {
     let s = strip_rect(m, edge, deep);
@@ -715,6 +720,8 @@ impl Rooms {
 /// Reserves a strip along the screen edge, so maximised windows do not go under the bar.
 pub struct Strip {
     hwnd: isize,
+    // One invisible appbar window per other edge, only while the gap is enabled.
+    sides: Vec<isize>,
 }
 impl Strip {
     pub fn new(hwnd: isize, message: u32) -> Strip {
@@ -723,17 +730,40 @@ impl Strip {
             d.uCallbackMessage = message;
             unsafe { SHAppBarMessage(ABM_NEW, &mut d) };
         });
-        Strip { hwnd }
+        Strip { hwnd, sides: vec![] }
     }
-    pub fn set(&self, m: &crate::util::Monitor, edge: Edge, deep: i32) {
-        let rc = strip_rect(m, edge, deep);
+    pub fn set(&mut self, m: &crate::util::Monitor, edge: Edge, deep: i32, gap: i32) {
+        Self::place(self.hwnd, edge, strip_rect(m, edge, deep));
+        if gap <= 0 {
+            return self.clear_sides();
+        }
+        while self.sides.len() < EDGES.len() - 1 {
+            let Ok(side) = (unsafe { CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("STATIC"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None) }) else { break };
+            let h = side.0 as isize;
+            self.sides.push(h);
+            ask(move || unsafe { SHAppBarMessage(ABM_NEW, &mut data(crate::util::hwnd(h))); });
+        }
+        for (&h, e) in self.sides.iter().zip(EDGES.into_iter().filter(|e| *e != edge)) {
+            Self::place(h, e, strip_rect(m, e, gap));
+        }
+    }
+    fn clear_sides(&mut self) {
+        for h in self.sides.drain(..) {
+            ask(move || unsafe {
+                let hwnd = crate::util::hwnd(h);
+                SHAppBarMessage(ABM_REMOVE, &mut data(hwnd));
+                // Destruction belongs to the thread that created it.
+                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+            });
+        }
+    }
+    fn place(hwnd: isize, edge: Edge, rc: RECT) {
         let edge = match edge {
             Edge::Bottom => ABE_BOTTOM,
             Edge::Top => ABE_TOP,
             Edge::Left => ABE_LEFT,
             Edge::Right => ABE_RIGHT,
         };
-        let hwnd = self.hwnd;
         ask(move || {
             let mut d = data(crate::util::hwnd(hwnd));
             d.uEdge = edge;
@@ -745,6 +775,7 @@ impl Strip {
 }
 impl Drop for Strip {
     fn drop(&mut self) {
+        self.clear_sides();
         let h = self.hwnd;
         ask(move || {
             unsafe { SHAppBarMessage(ABM_REMOVE, &mut data(crate::util::hwnd(h))) };
@@ -933,6 +964,9 @@ mod tests {
     fn a_strip_lies_along_its_edge_and_is_known_when_it_is_lost() {
         let m = crate::util::Monitor { id: 1, name: String::new(), x: -1920, y: 120, w: 1920, h: 1200, scale: 1.0, primary: false };
         let all = (-1920, 120, 0, 1320);
+        assert!(!uncovered((-1912, 128, -8, 1260), &m, Edge::Bottom, 60, 8));
+        assert!(uncovered((-1920, 128, -8, 1260), &m, Edge::Bottom, 60, 8));
+        assert!(!uncovered((-1920, 120, 0, 1260), &m, Edge::Bottom, 60, 0));
         // The strip, the work area with just that taken off, and one where another bar took more.
         for (edge, strip, exact, more) in [
             (Edge::Bottom, (-1920, 1260, 0, 1320), (-1920, 120, 0, 1260), (-1920, 120, 0, 1200)),

@@ -1,5 +1,5 @@
 //! Asks the program Everything, from version 1.4.1 on, for files, the way its makers describe in `everything_ipc.h`.
-use super::{of_use, words, Hit, OF_NO_USE};
+use super::{of_use, words, Hit, Only, OF_NO_USE};
 use std::cell::Cell;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -39,7 +39,7 @@ fn send(h: HWND, msg: u32, w: usize, l: isize) -> bool {
 }
 
 /// `None`: it does not run or does not answer, so the index of Windows has to do. That nothing was found is an answer too.
-pub fn search(query: &str, max: usize) -> Option<Vec<Hit>> {
+pub fn search(only: &Only, query: &str, max: usize) -> Option<Vec<Hit>> {
     unsafe {
         let server = [w!("EVERYTHING_TASKBAR_NOTIFICATION"), w!("EVERYTHING_TASKBAR_NOTIFICATION_(1.5a)")]
             .into_iter()
@@ -52,7 +52,7 @@ pub fn search(query: &str, max: usize) -> Option<Vec<Hit>> {
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(receive), hInstance: instance, lpszClassName: class, ..Default::default() });
         });
         let h = CreateWindowExW(Default::default(), class, None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(instance), None).ok()?;
-        let hits = request(server, h, query, max);
+        let hits = request(server, h, only, query, max);
         let _ = DestroyWindow(h);
         hits
     }
@@ -66,8 +66,20 @@ fn terms(query: &str) -> String {
     words(query).map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(" ")
 }
 
-fn request(server: HWND, h: HWND, query: &str, max: usize) -> Option<Vec<Hit>> {
-    let mut filter = terms(query);
+fn scoped(only: &Only, query: &str) -> String {
+    let text = terms(query);
+    if text.is_empty() && !query.is_empty() { return String::new(); }
+    match only {
+        Only::All => text,
+        Only::Apps => String::new(),
+        Only::Files => format!("file: {text}"),
+        Only::Folders => format!("folder: {text}"),
+        Only::Ending(e) => format!("file: endwith:\".{e}\" {text}"),
+    }
+}
+
+fn request(server: HWND, h: HWND, only: &Only, query: &str, max: usize) -> Option<Vec<Hit>> {
+    let mut filter = scoped(only, query);
     if filter.is_empty() || max == 0 {
         return Some(vec![]);
     }
@@ -91,7 +103,9 @@ fn request(server: HWND, h: HWND, query: &str, max: usize) -> Option<Vec<Hit>> {
             let _ = PeekMessageW(&mut MSG::default(), Some(h), 0, 0, PM_NOREMOVE);
         }
         if let Some((_, reply)) = REPLY.take().filter(|(sender, _)| sender.0 == server.0 as usize) {
-            return parse(&reply, max);
+            let mut hits = parse(&reply, max)?;
+            hits.retain(|h| only.fits(&h.name.to_lowercase(), h.folder));
+            return Some(hits);
         }
         let left = deadline.checked_duration_since(Instant::now())?.as_millis() as u32;
         if unsafe { MsgWaitForMultipleObjectsEx(None, left, QS_SENDMESSAGE, MWMO_INPUTAVAILABLE) } != WAIT_OBJECT_0 {
@@ -140,6 +154,12 @@ fn parse(data: &[u8], max: usize) -> Option<Vec<Hit>> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn everything_scopes_keep_queries_literal() {
+        assert_eq!(scoped(&Only::Folders, "my docs"), r#"folder: "my" "docs""#);
+        assert_eq!(scoped(&Only::Files, "a*"), "");
+        assert_eq!(scoped(&Only::Ending("tar.gz".into()), "").trim(), r#"file: endwith:".tar.gz""#);
+    }
     #[test]
     fn path_separators_and_wildcards_cannot_match_a_filename() {
         assert_eq!(terms("report 2026"), r#""report" "2026""#);

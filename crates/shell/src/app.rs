@@ -137,6 +137,7 @@ pub enum Tick {
     Settled,
     Display,
     Trim,
+    HandBack,
     /// The second click of a double click on a tray icon did not come.
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
@@ -356,6 +357,7 @@ pub struct App {
     pub soft: bool,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
+    handing: Option<(isize, isize)>,
     active: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
@@ -419,6 +421,7 @@ pub struct App {
     pub taking: Option<crate::clips::Taking>,
     /// Bring what is selected into view after the next painting.
     pub reveal: bool,
+    pub from_top: bool,
     /// One of our own events that was just written down, to scroll to.
     pub written: Option<usize>,
     apps_at: Option<Instant>,
@@ -557,6 +560,7 @@ impl App {
             focus_name: String::new(),
             soft: false,
             before: 0,
+            handing: None,
             passing: None,
             active: false,
             tray_menu: None,
@@ -595,6 +599,7 @@ impl App {
             sketch: None,
             taking: None,
             reveal: false,
+            from_top: false,
             written: None,
             apps_at: None,
             apps_again: vec![],
@@ -754,6 +759,8 @@ impl App {
     }
 
     fn refresh(&mut self, dirty: u32) {
+        self.shown.still = self.wheeled.as_ref().filter(|w| w.3.elapsed() < crate::input::WHEELED || self.st.volume_until.is_some_and(|u| u > Instant::now()))
+            .and_then(|w| self.screens.iter().find(|s| s.input == w.1)).map(|s| s.m.id);
         let mut failed = false;
         let mut whole = dirty == topic::ALL;
         for s in &mut self.screens {
@@ -782,10 +789,11 @@ impl App {
         }
         self.take_off();
         if std::mem::take(&mut self.reveal) {
+            let from_top = std::mem::take(&mut self.from_top);
             if let Some((n, slot)) = self.front() {
                 let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
                     let what = s.what.clone();
-                    s.page.reveal(cx, &what)
+                    s.page.reveal(cx, &what, !from_top)
                 });
             }
         }
@@ -1212,6 +1220,7 @@ impl App {
             Tick::Rooms if !taskbar::calm(Duration::from_millis(100)) => self.after(Tick::Rooms, 100),
             Tick::Rooms => self.rooms.follow(),
             Tick::Drives => self.look_for_drives(),
+            Tick::HandBack => self.finish_escape(),
             Tick::Trim => {
                 if self.shown.panel.is_none() {
                     self.thin_out();
@@ -1929,8 +1938,10 @@ impl App {
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
-                    st.results.extend(v.iter().map(crate::search::file_hit));
-                    crate::search::sort(&mut st.results);
+                    let programs = crate::search::programs(st, &q);
+                    crate::search::join(&mut st.results, programs.into_iter().chain(v.iter().map(crate::search::file_hit)));
+                    if smooth_core::search::only(&q).0 == smooth_core::search::Only::All { crate::search::sort(&mut st.results); }
+                    st.selected = st.selected.min(st.results.len().saturating_sub(1));
                     self.dirty |= topic::SEARCH;
                 }
             }
@@ -2482,9 +2493,9 @@ impl App {
         // too, to leave the window in front its buttons.
         let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && matches!(c.bar.edge, Edge::Top | Edge::Right);
         wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
-        let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
+        let on = c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
-            s.reserve(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never);
+            s.reserve(&self.st, on);
         }
     }
 
@@ -2677,7 +2688,12 @@ impl App {
     pub fn look_around(&mut self) {
         let foreground = wins::foreground();
         // Start takes focus from the game. Keep checking the window it will return to.
-        let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
+        let below = Some(self.before).filter(|w| *w != 0 && self.panel().is_some() && self.screens.iter().any(|s| s.input == foreground));
+        let front = match self.handing {
+            Some((mine, to)) if mine == foreground => to,
+            _ if self.game => below.unwrap_or(foreground),
+            _ => foreground,
+        };
         let mut covered: Vec<isize> = vec![];
         let behind = wins::behind_desktop();
         let scaled = wins::scaled();
@@ -2691,7 +2707,7 @@ impl App {
             let top = in_sight(&self.st.wins, &behind).find(|w| w.monitor == s.m.id).map(|w| w.hwnd);
             if self.xbox
                 || scaled.contains(&s.m.id)
-                || [Some(front).filter(|h| !behind.contains(h)), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id) && !wins::lies_over(h, s.input))
+                || [Some(front).filter(|h| !behind.contains(h)), top, below.filter(|h| !behind.contains(h))].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id) && !wins::lies_over(h, s.input))
             {
                 covered.push(s.m.id);
             }
@@ -2981,6 +2997,9 @@ impl App {
         if !self.run.hands_off && (!switcher || self.st.overview || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 let front = wins::foreground();
+                if let Some((mine, to)) = self.handing.take() {
+                    if mine == front { self.before = to; }
+                }
                 if front != h {
                     if !self.screens.iter().any(|s| s.input == front) {
                         self.before = front;
@@ -3164,7 +3183,8 @@ impl App {
     fn leave_to_game(&self) {
         for s in &self.screens {
             let called = !self.soft && self.shown.panel.as_ref().is_some_and(|p| p.monitor == s.m.id);
-            s.vanish(self.game && !called && taken(&self.covered, s.m.id));
+            let holding = self.handing.is_some_and(|(mine, _)| s.input == mine);
+            s.vanish(self.game && !called && !holding && taken(&self.covered, s.m.id));
         }
     }
     /// Return the keyboard to whoever had it, if it is still with us.
@@ -3174,10 +3194,25 @@ impl App {
             // The window that was in front may be the one that was just closed.
             let next = Some(self.before).filter(|w| wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd) && !wins::elsewhere(w.hwnd)).map(|w| w.hwnd));
             if let Some(w) = next {
+                if util::escape_down() {
+                    self.handing = Some((mine, w));
+                    self.before = 0;
+                    return self.later(Tick::HandBack, 8);
+                }
                 wins::activate(w);
             }
         }
         self.before = 0;
+    }
+    fn finish_escape(&mut self) {
+        let Some((mine, to)) = self.handing else { return };
+        let still = wins::foreground() == mine;
+        if still && util::escape_down() { return self.later(Tick::HandBack, 8); }
+        self.handing = None;
+        if self.shown.panel.is_none() && self.shown.menu.is_none() && still && wins::exists(to) {
+            wins::activate(to);
+        }
+        self.leave_to_game();
     }
     pub fn forget_password(&mut self) {
         (self.st.wifi_ask, self.st.wifi_open, self.st.wifi_forget) = (None, None, None);
@@ -3227,6 +3262,9 @@ impl App {
         if !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 let front = wins::foreground();
+                if let Some((mine, to)) = self.handing.take() {
+                    if mine == front { self.before = to; }
+                }
                 if front != h {
                     if !self.screens.iter().any(|s| s.input == front) {
                         self.before = front;
@@ -3920,7 +3958,7 @@ impl App {
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
         }
-        if was.bar.same_height != now.bar.same_height || was.bar.distance != now.bar.distance {
+        if was.bar.same_height != now.bar.same_height || was.bar.distance != now.bar.distance || was.bar.gap_around != now.bar.gap_around {
             self.reserve();
         }
         if was.pill.quiet != now.pill.quiet {

@@ -1046,3 +1046,5 @@ Typing in a folder = Tippen in einem Ordner
 Jumps to the name = Springt zum Namen
 Filters the folder = Filtert den Ordner
 Show the pill only during media playback = Pille nur bei Medienwiedergabe anzeigen
+Space around maximised windows = Abstand um maximierte Fenster
+Reverse the wheel for volume = Mausrad für die Lautstärke umkehren

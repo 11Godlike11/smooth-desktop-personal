@@ -1052,3 +1052,5 @@ Typing in a folder = Saisie dans un dossier
 Jumps to the name = Va au nom
 Filters the folder = Filtre le dossier
 Show the pill only during media playback = Afficher la pilule uniquement pendant la lecture
+Space around maximised windows = Espace autour des fenêtres agrandies
+Reverse the wheel for volume = Inverser la molette pour le volume

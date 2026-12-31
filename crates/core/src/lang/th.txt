@@ -1051,3 +1051,5 @@ Typing in a folder = เมื่อพิมพ์ในโฟลเดอร�
 Jumps to the name = ไปยังชื่อ
 Filters the folder = กรองโฟลเดอร์
 Show the pill only during media playback = แสดงแคปซูลเฉพาะขณะเล่นสื่อ
+Space around maximised windows = เว้นระยะรอบหน้าต่างที่ขยายใหญ่สุด
+Reverse the wheel for volume = กลับทิศทางล้อเลื่อนสำหรับปรับเสียง

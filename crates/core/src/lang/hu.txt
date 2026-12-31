@@ -1047,3 +1047,5 @@ Typing in a folder = Gépelés egy mappában
 Jumps to the name = A névre ugrik
 Filters the folder = Szűri a mappát
 Show the pill only during media playback = A pirula csak lejátszás közben jelenjen meg
+Space around maximised windows = Hely a teljes méretű ablakok körül
+Reverse the wheel for volume = Görgő megfordítása a hangerőhöz

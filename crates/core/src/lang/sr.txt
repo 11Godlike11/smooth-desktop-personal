@@ -1053,3 +1053,5 @@ Typing in a folder = При куцању у фасцикли
 Jumps to the name = Скочи на назив
 Filters the folder = Филтрирај фасциклу
 Show the pill only during media playback = Прикажи капсулу само током репродукције медија
+Space around maximised windows = Размак око увећаних прозора
+Reverse the wheel for volume = Обрни смер точкића за јачину звука

@@ -1050,3 +1050,5 @@ Typing in a folder = Klasörde yazınca
 Jumps to the name = Ada gider
 Filters the folder = Klasörü süzer
 Show the pill only during media playback = Kapsülü yalnızca medya oynatılırken göster
+Space around maximised windows = Ekranı kaplayan pencerelerin çevresinde boşluk
+Reverse the wheel for volume = Ses için tekerleği ters çevir

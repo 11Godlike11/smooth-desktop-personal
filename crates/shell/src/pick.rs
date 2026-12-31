@@ -82,7 +82,10 @@ unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 unsafe extern "system" fn keys(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if code == HC_ACTION as i32 && (*(l.0 as *const KBDLLHOOKSTRUCT)).vkCode == VK_ESCAPE.0 as u32 {
-            return finish(DROPPED);
+            if matches!(w.0 as u32, WM_KEYUP | WM_SYSKEYUP) {
+                return finish(DROPPED);
+            }
+            return LRESULT(1);
         }
         CallNextHookEx(None, code, w, l)
     }

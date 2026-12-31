@@ -1052,3 +1052,5 @@ Typing in a folder = Rakstot mapē
 Jumps to the name = Pāriet uz nosaukumu
 Filters the folder = Filtrēt mapi
 Show the pill only during media playback = Rādīt kapsulu tikai multivides atskaņošanas laikā
+Space around maximised windows = Atstarpe ap maksimizētiem logiem
+Reverse the wheel for volume = Apvērst ritentiņa virzienu skaļuma maiņai

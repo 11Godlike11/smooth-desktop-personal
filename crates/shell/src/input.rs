@@ -135,8 +135,10 @@ const WINDOW_DRAG: f32 = 14.0;
 /// How long the pill shows the volume or the brightness.
 const LEVEL: Duration = Duration::from_millis(1500);
 
+pub const WHEELED: Duration = Duration::from_millis(1800);
+
 fn same_volume_gesture(from: (i32, i32), to: (i32, i32), age: Duration) -> bool {
-    from.0.abs_diff(to.0).max(from.1.abs_diff(to.1)) < 12 && age < Duration::from_millis(1800)
+    from.0.abs_diff(to.0).max(from.1.abs_diff(to.1)) < 12 && age < WHEELED
 }
 
 #[test]
@@ -1313,7 +1315,7 @@ impl App {
             let steps = self.turned / 60;
             if steps != 0 {
                 self.turned -= steps * 60;
-                self.volume(steps);
+                self.volume(self.volume_steps(steps));
             }
             return;
         }
@@ -1342,6 +1344,9 @@ impl App {
         }
     }
     /// The wheel over an app of the bar.
+    fn volume_steps(&self, steps: i32) -> i32 {
+        if self.st.cfg.bar.wheel_reversed { -steps } else { steps }
+    }
     fn wheel_over(&mut self, id: String, monitor: isize, delta: i32) {
         let notch = if self.st.cfg.bar.wheel == Wheel::Windows { 120 } else { 60 };
         self.turned += delta;
@@ -1353,7 +1358,7 @@ impl App {
         }
         if self.st.cfg.bar.wheel == Wheel::Volume {
             if let Some(w) = self.st.wins.iter().find(|w| w.hwnd == all[0] && !w.exe.is_empty()) {
-                let _ = self.to.audio.send(audio::Cmd::SessionStep(w.exe.clone(), steps));
+                let _ = self.to.audio.send(audio::Cmd::SessionStep(w.exe.clone(), self.volume_steps(steps)));
             }
             return;
         }
@@ -1571,6 +1576,7 @@ impl App {
         match f {
             Field::Search => {
                 self.st.pressed = None;
+                (self.reveal, self.from_top) = (true, true);
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
                 self.later(Tick::Files, if self.panel() == Some(&What::Find) { 40 } else { 120 });
                 self.dirty |= topic::SEARCH;
@@ -1649,14 +1655,15 @@ impl App {
             VK_LEFT | VK_RIGHT if searching && self.panel() == Some(&What::Start) && !menu && !ctrl && !shift && self.search_side(k) => return,
             // The letters stand in rows, other menus are read down.
             VK_UP | VK_DOWN if menu && !letters => return self.step(if k == VK_UP { -1 } else { 1 }),
-            VK_UP | VK_DOWN if searching && self.focus.is_none() => {
-                let n = self.st.results.len().min(crate::views::start::ROWS);
+            VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT if searching && !menu && self.focus.is_none() => {
+                let n = self.st.results.len();
+                let down = matches!(k, VK_DOWN | VK_NEXT);
+                let by = if matches!(k, VK_UP | VK_DOWN) { 1 } else { crate::views::start::ROWS - 1 };
                 if n > 0 {
                     self.st.selected = if self.panel() == Some(&What::Find) {
-                        crate::views::find::step(&self.st.results, self.st.selected, k == VK_DOWN)
-                    } else {
-                        (self.st.selected + if k == VK_UP { n - 1 } else { 1 }) % n
-                    };
+                        (0..by).fold(self.st.selected, |at, _| crate::views::find::step(&self.st.results, at, down))
+                    } else if down { (self.st.selected + by).min(n - 1) } else { self.st.selected.saturating_sub(by) };
+                    self.reveal = true;
                     self.dirty |= topic::SEARCH;
                 }
                 return;

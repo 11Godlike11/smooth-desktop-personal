@@ -1051,3 +1051,5 @@ Typing in a folder = Kun kirjoitat kansiossa
 Jumps to the name = Siirry nimeen
 Filters the folder = Suodata kansio
 Show the pill only during media playback = Näytä pilleri vain median toiston aikana
+Space around maximised windows = Tyhjää tilaa suurennettujen ikkunoiden ympärillä
+Reverse the wheel for volume = Käännä äänenvoimakkuuden vierityssuunta

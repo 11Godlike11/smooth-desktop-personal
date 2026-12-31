@@ -3,6 +3,7 @@ use crate::state::*;
 use crate::ui::g;
 use smooth_core::i18n::{pair, tr};
 use smooth_core::removal::Remove;
+use smooth_core::search::Only;
 use smooth_core::{calc, quickadd, search};
 use smooth_platform::apps::App;
 
@@ -134,6 +135,38 @@ pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
     h
 }
 
+/// Is this file among them already?
+fn has(v: &[Hit], path: &str) -> bool {
+    v.iter().any(|h| matches!(&h.icon, IconRef::File(p) if p.eq_ignore_ascii_case(path)))
+}
+/// Add the files that are new.
+pub fn join(v: &mut Vec<Hit>, more: impl IntoIterator<Item = Hit>) {
+    let mut files = v.iter().filter(|h| matches!(h.icon, IconRef::File(_))).count();
+    for h in more {
+        if files >= 100 { break; }
+        if !matches!(&h.icon, IconRef::File(p) if has(v, p)) {
+            files += 1;
+            v.push(h);
+        }
+    }
+}
+/// The programs of apps, for `.exe:chrome`: most of them are where no search for files looks.
+pub fn programs(st: &State, query: &str) -> Vec<Hit> {
+    let (only, q) = search::only(query);
+    if !matches!(only, Only::Ending(_)) {
+        return vec![];
+    }
+    let mut v: Vec<(i32, Hit)> = vec![];
+    for a in st.apps.iter().filter(|a| a.target.contains(":\\")) {
+        let name = a.target.rsplit('\\').next().unwrap_or_default();
+        let score = if q.is_empty() { Some(0) } else { search::score(q, name).max(search::score(q, &a.name)) };
+        if let Some(s) = score.filter(|_| only.fits(&name.to_lowercase(), false) && !v.iter().any(|h| has(std::slice::from_ref(&h.1), &a.target))) {
+            v.push((s, file_hit(&smooth_platform::files::Hit { name: name.into(), path: a.target.clone(), folder: false })));
+        }
+    }
+    v.sort_by_key(|h| -h.0);
+    v.into_iter().take(100).map(|h| h.1).collect()
+}
 /// Everything that can be answered at once. Files arrive later, from `file_hit`.
 pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let q = query.trim();
@@ -141,6 +174,21 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         return vec![];
     }
     let mut v = vec![];
+    match search::only(q) {
+        (Only::All, _) => {}
+        (Only::Apps, words) => {
+            for a in &st.apps {
+                let score = if words.is_empty() { Some(0) } else { search::score(words, &a.name).max(search::program_score(words, &a.target)) };
+                if let Some(s) = score {
+                    let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
+                    v.push(app_hit(st, a, s + known));
+                }
+            }
+            sort(&mut v);
+            return v;
+        }
+        _ => return programs(st, q),
+    }
     let comma = smooth_platform::util::decimal_comma();
     // `2027-02-01 - 2026-12-24` would also be a calculation.
     let days = quickadd::sum(q, smooth_core::date::Date::of(st.now));
@@ -296,9 +344,10 @@ pub fn sort(v: &mut [Hit]) {
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
 pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
     let mut v = results(st, query);
-    if !v.is_empty() {
-        v.extend(previous.iter().filter(|h| matches!(h.icon, IconRef::File(_))).cloned());
-        sort(&mut v);
+    let (only, _) = search::only(query);
+    if only != Only::Apps && (!v.is_empty() || only != Only::All) {
+        join(&mut v, previous.iter().filter(|h| matches!(h.icon, IconRef::File(_))).cloned());
+        if only == Only::All { sort(&mut v); }
     }
     v
 }
@@ -311,6 +360,23 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
+    }
+    #[test]
+    fn only_what_was_asked_for() {
+        let mut st = state();
+        st.apps[0].target = r"C:\Windows\notepad.exe".into();
+        let titles = |q: &str| results(&st, q).into_iter().map(|h| h.title).collect::<Vec<_>>();
+        assert_eq!(titles("app:not"), ["Notion", "Notepad"]);
+        assert_eq!(titles("app:").len(), 4);
+        assert_eq!((titles(".exe:note"), titles(".exe:"), titles(".ico:note")), (vec!["notepad.exe".to_string()], vec!["notepad.exe".to_string()], vec![]));
+        assert!(titles("file:note").is_empty() && titles("folder:").is_empty());
+        // The program is there once, also when the search for files finds it too.
+        let file = |p: &str| file_hit(&smooth_platform::files::Hit { name: "x".into(), path: p.into(), folder: false });
+        assert_eq!(refresh(&st, ".exe:note", &[file(r"c:\windows\NOTEPAD.exe"), file(r"C:\b.exe")]).len(), 2);
+        let mut hits = vec![];
+        join(&mut hits, (0..110).map(|i| file(&format!("file-{i}"))));
+        assert_eq!(hits.len(), 100);
+        assert_eq!(refresh(&st, "file:", &hits).len(), 100);
     }
     #[test]
     fn music_is_told_what_to_do() {

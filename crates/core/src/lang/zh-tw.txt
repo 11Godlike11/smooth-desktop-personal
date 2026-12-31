@@ -1049,3 +1049,5 @@ Typing in a folder = 在資料夾中輸入時
 Jumps to the name = 跳至名稱
 Filters the folder = 篩選資料夾
 Show the pill only during media playback = 僅在播放媒體時顯示膠囊
+Space around maximised windows = 最大化視窗四周留出間距
+Reverse the wheel for volume = 反轉音量滾輪方向

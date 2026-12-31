@@ -1050,3 +1050,5 @@ Typing in a folder = Kaustas tippimisel
 Jumps to the name = Liigu nime juurde
 Filters the folder = Filtreeri kausta
 Show the pill only during media playback = Kuva kapslit ainult meedia esitamise ajal
+Space around maximised windows = Vahe maksimeeritud akende ümber
+Reverse the wheel for volume = Helitugevuse kerimissuuna pööramine

@@ -383,6 +383,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.line",
             "bar.on_alert",
             "bar.reserve_space",
+            "bar.gap_around",
+            "bar.wheel_reversed",
             "bar.distance",
             "bar.backing",
             "bar.separate_capsules",
@@ -750,6 +752,7 @@ fn bar(l: &mut List) {
         let ends = if cfg.bar.edge.upright() { tr("Maximised windows end beside it") } else { tr("Maximised windows end above it") };
         l.toggle(tr("Keep space for the bar"), ends, cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
     }
+    l.toggle(tr("Space around maximised windows"), tr("Distance from the edge"), cfg.bar.gap_around, |c| c.bar.gap_around ^= true);
     hiding_note(l, cfg.bar.hide);
     if cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never) {
         l.toggle(tr("Glow at the screen edge"), "", cfg.bar.edge_glow, |c| c.bar.edge_glow ^= true);
@@ -772,6 +775,7 @@ fn bar(l: &mut List) {
     l.toggle(tr("Lock the layout"), tr("Islands and apps stay where they are"), cfg.bar.locked, |c| c.bar.locked ^= true);
     l.button(tr("Reset the layout"), tr("The islands you see at the start come back to their places"), tr("Reset"), Act::Set(Rc::new(|c| c.bar.reset_layout())));
     l.note(tr("Open panels without moving the icons on the bar"));
+    l.toggle(tr("Reverse the wheel for volume"), "", cfg.bar.wheel_reversed, |c| c.bar.wheel_reversed ^= true);
     l.pick(tr("Mouse wheel over the bar"), "", picks!(cfg.bar.scrolling, bar.scrolling; tr("Volume") => Scrolling::Volume, tr("Switch desktops") => Scrolling::Desktops));
 }
 
@@ -1205,6 +1209,7 @@ fn search(l: &mut List) {
     }
     l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
     if cfg.search.files {
+        l.note("app:chrome   ·   file:notes   ·   folder:music   ·   .pdf:");
         l.toggle("Everything", tr("While that program is running, it finds the files, on all disks"), cfg.search.everything, |c| c.search.everything ^= true);
     }
     l.section(tr("Start"));

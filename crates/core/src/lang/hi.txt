@@ -1046,3 +1046,5 @@ Typing in a folder = फ़ोल्डर में टाइप करने �
 Jumps to the name = नाम पर जाएँ
 Filters the folder = फ़ोल्डर फ़िल्टर करें
 Show the pill only during media playback = केवल मीडिया चलाते समय पिल दिखाएँ
+Space around maximised windows = अधिकतम आकार की विंडो के चारों ओर जगह
+Reverse the wheel for volume = आवाज़ के लिए स्क्रॉल की दिशा उलटें

@@ -1051,3 +1051,5 @@ Typing in a folder = Під час введення в папці
 Jumps to the name = Перейти до назви
 Filters the folder = Фільтрувати папку
 Show the pill only during media playback = Показувати капсулу лише під час відтворення медіа
+Space around maximised windows = Відступ навколо розгорнутих вікон
+Reverse the wheel for volume = Обернути напрямок коліщатка для гучності

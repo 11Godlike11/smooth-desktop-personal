@@ -1048,3 +1048,5 @@ Typing in a folder = La tastarea într-un dosar
 Jumps to the name = Salt la nume
 Filters the folder = Filtrarea dosarului
 Show the pill only during media playback = Arată capsula doar în timpul redării media
+Space around maximised windows = Spațiu în jurul ferestrelor maximizate
+Reverse the wheel for volume = Inversează rotița pentru volum

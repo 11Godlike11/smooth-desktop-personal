@@ -1055,3 +1055,5 @@ Typing in a folder = هنگام تایپ در پوشه
 Jumps to the name = رفتن به نام
 Filters the folder = پالایش پوشه
 Show the pill only during media playback = نمایش کپسول فقط هنگام پخش رسانه
+Space around maximised windows = فاصله دور پنجره‌های بیشینه‌شده
+Reverse the wheel for volume = معکوس کردن جهت چرخ ماوس برای صدا

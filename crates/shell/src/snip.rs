@@ -330,6 +330,7 @@ unsafe fn run(mut bar: Toolbar) -> bool {
                 let mut hover = 0;
                 handled = ready && SetTimer(hwnd, 1, 250, None) != 0 && GetForegroundWindow() == hwnd;
                 let mut msg = MSG::default();
+                let mut escaped = false;
                 let chosen = loop {
                     if !handled || GetMessageW(&mut msg, null_mut(), 0, 0) <= 0 || GetForegroundWindow() != hwnd {
                         break None;
@@ -341,7 +342,7 @@ unsafe fn run(mut bar: Toolbar) -> bool {
                     match msg.message {
                         WM_TIMER if intro.elapsed().as_secs() < 90 => continue,
                         WM_TIMER | WM_RBUTTONDOWN | WM_CLOSE => break None,
-                        WM_KEYDOWN if msg.wParam == VK_ESCAPE as usize => break None,
+                        WM_KEYDOWN if msg.wParam == VK_ESCAPE as usize => { escaped = true; break None; }
                         WM_KEYDOWN if msg.wParam == VK_RETURN as usize && origin.is_none() => break Some(whole),
                         WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP => {
                             // Skip stale mouse samples without pulling a move past button-up.
@@ -394,6 +395,14 @@ unsafe fn run(mut bar: Toolbar) -> bool {
                 KillTimer(hwnd, 1);
                 ReleaseCapture();
                 ReleaseDC(hwnd, dc);
+                if escaped {
+                    ShowWindow(over, SW_HIDE);
+                    SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+                    while GetForegroundWindow() == hwnd && smooth_platform::util::escape_down() {
+                        while PeekMessageW(&mut msg, hwnd, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE) != 0 {}
+                        std::thread::sleep(std::time::Duration::from_millis(8));
+                    }
+                }
                 if GetForegroundWindow() == hwnd && !previous.is_null() && IsWindowVisible(previous) != 0 {
                     SetForegroundWindow(previous);
                 }

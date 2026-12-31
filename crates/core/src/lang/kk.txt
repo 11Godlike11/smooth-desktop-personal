@@ -1051,3 +1051,5 @@ Typing in a folder = Қалтада терген кезде
 Jumps to the name = Атауға өту
 Filters the folder = Қалтаны сүзу
 Show the pill only during media playback = Капсуланы тек медиа ойнатылып жатқанда көрсету
+Space around maximised windows = Үлкейтілген терезелердің айналасындағы бос орын
+Reverse the wheel for volume = Дыбыс үшін дөңгелек бағытын кері бұру

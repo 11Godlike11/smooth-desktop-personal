@@ -560,6 +560,8 @@ pub struct Bar {
     pub middle_click_closes: bool,
     pub several: Several,
     pub wheel: Wheel,
+    pub wheel_reversed: bool,
+    pub gap_around: bool,
     /// Keep the resting pill off the bar unless an allowed player is playing.
     pub pill_only_playing: bool,
     pub marks: Marks,
@@ -1277,6 +1279,8 @@ impl Default for Bar {
             middle_click_closes: false,
             several: Several::Next,
             wheel: Wheel::Nothing,
+            wheel_reversed: false,
+            gap_around: false,
             pill_only_playing: false,
             marks: Marks::Dots,
             recent: 0,
@@ -1988,6 +1992,9 @@ mod tests {
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
         assert!(!Config::parse("[bar]").bar.pill_only_playing);
+        assert!(!c.bar.gap_around && !c.bar.wheel_reversed);
+        c.bar.gap_around = true;
+        c.bar.wheel_reversed = true;
         c.bar.pill_only_playing = true;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
         c.bar.pins = Some(vec![]);

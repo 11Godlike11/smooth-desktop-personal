@@ -1,4 +1,5 @@
 //! Finding files through an index that is there already. Nothing is indexed here.
+use smooth_core::search::Only;
 mod everything;
 pub use everything::search as everything;
 
@@ -47,19 +48,19 @@ pub struct Hit {
 }
 
 /// Files and folders under the user's profile whose name contains every word of `query`.
-pub fn search(query: &str, max: usize) -> Result<Vec<Hit>> {
-    let Some((home, names)) = home().zip(names(query)) else { return Ok(vec![]) };
-    find(&home, &names, max)
+pub fn search(only: &Only, query: &str, max: usize) -> Result<Vec<Hit>> {
+    let Some((home, names)) = home().zip(names(only, query)) else { return Ok(vec![]) };
+    find(only, &home, &names, max)
 }
 /// The same everywhere else, for those who let Windows index more than their own folders. A disk it does not index has
 /// nothing to say, and says so at once.
-pub fn elsewhere(query: &str, max: usize) -> Vec<Hit> {
-    let Some((home, names)) = home().zip(names(query)) else { return vec![] };
+pub fn elsewhere(only: &Only, query: &str, max: usize) -> Vec<Hit> {
+    let Some((home, names)) = home().zip(names(only, query)) else { return vec![] };
     let filter = format!("{names} AND NOT System.ItemPathDisplay:~<\"{home}\\\"");
     let mut out = vec![];
     for disk in crate::stats::fixed() {
         if out.len() < max {
-            out.extend(find(&format!("{disk}:\\"), &filter, max - out.len()).unwrap_or_default());
+            out.extend(find(only, &format!("{disk}:\\"), &filter, max - out.len()).unwrap_or_default());
         }
     }
     out
@@ -80,11 +81,19 @@ fn words(query: &str) -> impl Iterator<Item = String> + '_ {
     query.split_whitespace().map(|w| w.replace(['"', '*', '(', ')', ':', '\0'], "")).filter(|w| !w.is_empty())
 }
 /// The question to the index: every word somewhere in the name.
-fn names(query: &str) -> Option<String> {
-    let names = words(query).map(|w| format!("System.FileName:~=\"{w}\"")).collect::<Vec<_>>().join(" AND ");
-    (!names.is_empty()).then_some(names)
+fn names(only: &Only, query: &str) -> Option<String> {
+    let kind = match only {
+        Only::All => None,
+        Only::Apps => return None,
+        Only::Files => Some("NOT System.ItemType:=\"Directory\"".to_string()),
+        Only::Folders => Some("System.ItemType:=\"Directory\"".to_string()),
+        // Of `.tar.gz` the index knows only the last part.
+        Only::Ending(e) => Some(format!("System.FileExtension:=\".{}\"", e.rsplit('.').next().unwrap_or(e))),
+    };
+    let all = words(query).map(|w| format!("System.FileName:~=\"{w}\"")).chain(kind).collect::<Vec<_>>();
+    (!all.is_empty()).then(|| all.join(" AND "))
 }
-fn find(dir: &str, filter: &str, max: usize) -> Result<Vec<Hit>> {
+fn find(only: &Only, dir: &str, filter: &str, max: usize) -> Result<Vec<Hit>> {
     let o = QueryOptions::new()?;
     o.SetFolderDepth(FolderDepth::Deep)?;
     o.SetIndexerOption(IndexerOption::OnlyUseIndexer)?;
@@ -98,13 +107,21 @@ fn find(dir: &str, filter: &str, max: usize) -> Result<Vec<Hit>> {
     Ok(items
         .into_iter()
         .filter_map(|i| Some(Hit { name: i.Name().ok()?.to_string(), path: i.Path().ok()?.to_string(), folder: i.IsOfType(StorageItemTypes::Folder).unwrap_or(false) }))
-        .filter(|h| of_use(&h.path))
+        .filter(|h| of_use(&h.path) && only.fits(&h.name.to_lowercase(), h.folder))
         .take(max)
         .collect())
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn filters_reach_the_windows_index() {
+        use super::*;
+        assert_eq!(names(&Only::All, ""), None);
+        assert_eq!(names(&Only::Apps, "hello"), None);
+        assert_eq!(names(&Only::Ending("tar.gz".into()), "").unwrap(), r#"System.FileExtension:=".gz""#);
+        assert!(names(&Only::Folders, "a b").unwrap().ends_with(r#"AND System.ItemType:="Directory""#));
+    }
     #[test]
     fn watches_a_folder_until_nobody_wants_to_know() {
         use std::sync::mpsc::{channel, RecvTimeoutError};

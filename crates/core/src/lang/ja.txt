@@ -1049,3 +1049,5 @@ Typing in a folder = フォルダー内での文字入力
 Jumps to the name = 名前に移動
 Filters the folder = フォルダーを絞り込む
 Show the pill only during media playback = メディアの再生中のみピルを表示する
+Space around maximised windows = 最大化したウィンドウの周りに余白を空ける
+Reverse the wheel for volume = 音量のホイール方向を反転

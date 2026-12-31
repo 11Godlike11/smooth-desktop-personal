@@ -1047,3 +1047,5 @@ Typing in a folder = Ввод текста в папке
 Jumps to the name = Переход к имени
 Filters the folder = Фильтр папки
 Show the pill only during media playback = Показывать капсулу только при воспроизведении
+Space around maximised windows = Отступ вокруг развёрнутых окон
+Reverse the wheel for volume = Обратное колесо для громкости

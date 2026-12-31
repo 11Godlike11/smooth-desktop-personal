@@ -1082,8 +1082,9 @@ impl Page {
     }
 
     /// Bring what is selected in the scrolled part into view.
-    pub fn reveal(&mut self, cx: &Cx, w: &What) -> Result<()> {
-        match self.body.as_mut().and_then(|b| Some((b.out.ring?.0, b))) {
+    pub fn reveal(&mut self, cx: &Cx, w: &What, glide: bool) -> Result<()> {
+        match self.body.as_mut().and_then(|b| Some((b.out.chosen.or(b.out.ring.map(|r| r.0))?, b))) {
+            Some((_, b)) if !glide => b.resume(cx, w, 0.0),
             Some((r, b)) => b.show(cx, w, r),
             None => Ok(()),
         }

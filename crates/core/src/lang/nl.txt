@@ -1051,3 +1051,5 @@ Typing in a folder = Bij typen in een map
 Jumps to the name = Naar de naam springen
 Filters the folder = De map filteren
 Show the pill only during media playback = Toon de pil alleen tijdens het afspelen van media
+Space around maximised windows = Ruimte rond gemaximaliseerde vensters
+Reverse the wheel for volume = Scrollrichting voor volume omkeren
