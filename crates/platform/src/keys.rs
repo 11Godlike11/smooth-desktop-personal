@@ -449,9 +449,10 @@ fn should_probe_deaf(vk: u16, down: bool, win_held: bool, other_mod_held: bool, 
     down && matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN) && !win_held && !on.their_start && (on.win_only || on.win && refused && !other_mod_held)
 }
 
+const NOTHING: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
+
 /// False if Windows did not take it.
 fn mask_key() -> bool {
-    const NOTHING: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
     let taken = unsafe { SendInput(&[press(NOTHING, false), press(NOTHING, true)], size_of::<INPUT>() as i32) == 2 };
     REFUSED.store(!taken, Relaxed);
     taken
@@ -459,12 +460,22 @@ fn mask_key() -> bool {
 
 fn press(v: VIRTUAL_KEY, up: bool) -> INPUT {
     let mut flags = if up { KEYEVENTF_KEYUP } else { Default::default() };
-    if matches!(v, VK_LEFT | VK_RIGHT | VK_LWIN) {
+    if matches!(v, VK_LEFT | VK_RIGHT | VK_LWIN | VK_RWIN) {
         // Without this the arrows are those of the number pad.
         flags |= KEYEVENTF_EXTENDEDKEY;
     }
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: v, dwFlags: flags, dwExtraInfo: OURS, ..Default::default() } } }
 }
+/// A mask queued from the hook arrives after a physical release. For captured shortcuts,
+/// send both in order. Leave bare Win, remapped keys and native shortcuts on their usual path.
+fn masked_release(key: VIRTUAL_KEY, down: bool, injected: bool, v: &Verdict) -> Option<[INPUT; 3]> {
+    if !down && !injected && v.mask && !v.swallow && v.key.is_none() && matches!(key, VK_LWIN | VK_RWIN) {
+        Some([press(NOTHING, false), press(NOTHING, true), press(key, true)])
+    } else {
+        None
+    }
+}
+
 /// A shortcut from the first key down to the last one up.
 fn strokes(with: &[VIRTUAL_KEY], key: VIRTUAL_KEY) -> Vec<(VIRTUAL_KEY, bool)> {
     let down = with.iter().map(|k| (*k, false));
@@ -600,6 +611,13 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 // First of all: what the shell does with the key may bring a program to the front that runs as administrator,
                 // and with that in front Windows takes no keys from us.
                 if v.mask {
+                    if let Some(events) = masked_release(VIRTUAL_KEY(vk), down, injected, &v) {
+                        // If Windows refuses any part, pass the physical key-up so Win cannot stick.
+                        if SendInput(&events, size_of::<INPUT>() as i32) == events.len() as u32 {
+                            REFUSED.store(false, Relaxed);
+                            return LRESULT(1);
+                        }
+                    }
                     mask_key();
                 }
                 if let Some(key) = v.key {
@@ -707,6 +725,29 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+    #[test]
+    fn only_captured_win_shortcuts_get_an_ordered_release() {
+        let on = On { task_view: true, ..DESKTOP };
+        for win in [VK_LWIN, VK_RWIN] {
+            for key in [VK_E.0, TAB] {
+                let events = run(&mut Machine::default(), &on, &chord(&[win.0, key]));
+                let up = events.last().unwrap();
+                assert!(masked_release(win, false, true, up).is_none());
+                assert!(masked_release(win, true, false, up).is_none());
+                let batch = masked_release(win, false, false, up).unwrap();
+                let keys = batch.map(|e| unsafe { e.Anonymous.ki });
+                assert_eq!(keys.map(|k| k.wVk), [NOTHING, NOTHING, win]);
+                assert!(!keys[0].dwFlags.contains(KEYEVENTF_KEYUP));
+                assert!(keys[1].dwFlags.contains(KEYEVENTF_KEYUP));
+                assert!(keys[2].dwFlags.contains(KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY));
+                assert!(keys.iter().all(|k| k.dwExtraInfo == OURS));
+            }
+            for combo in [vec![win.0], vec![win.0, VK_D.0], vec![win.0, VK_LCONTROL.0, VK_F4.0]] {
+                let events = run(&mut Machine::default(), &on, &chord(&combo));
+                assert!(masked_release(win, false, false, events.last().unwrap()).is_none());
             }
         }
     }
