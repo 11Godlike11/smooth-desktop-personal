@@ -328,6 +328,8 @@ pub struct App {
     pub opened: Option<((i32, i32), Instant)>,
     /// The screen the windows to choose from were gathered for.
     pub switch_on: isize,
+    /// Only Start opened with Win alone can be the other half of a delayed Win+E.
+    pub win_start: Option<Instant>,
     /// The finger on a touch screen.
     pub finger: Option<crate::input::Touching>,
     /// Where it was last, and when. The pointer stays behind while a finger is used.
@@ -535,6 +537,7 @@ impl App {
             switch_cursor: None,
             opened: None,
             switch_on: 0,
+            win_start: None,
             finger: None,
             touched: None,
             keyboard: None,
@@ -2576,8 +2579,15 @@ impl App {
         st.opened.retain(|h| owner.contains_key(h));
         // Older windows are at the back.
         let new: Vec<isize> = list.iter().rev().map(|w| w.hwnd).filter(|h| !st.opened.contains(h)).collect();
+        // A keyboard utility can take the E itself. Do not dismiss searches or a menu opened from the logo.
+        let folder_after_win = pending_win_e(self.win_start.map(|t| t.elapsed()), st.draft(Field::Search))
+            && !st.drafts.get(&Field::Search).is_some_and(|t| t.preedit.is_some())
+            && list.iter().any(|w| new.contains(&w.hwnd) && !w.minimized && crate::parts::file_window(w));
         st.opened.extend(new);
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        if folder_after_win && self.panel() == Some(&What::Start) {
+            self.close(false);
+        }
         self.recent.retain(|h| wins::exists(*h));
         for h in self.switch_all.clone() {
             if !self.st.wins.iter().any(|w| w.hwnd == h) {
@@ -2823,6 +2833,7 @@ impl App {
             win::capture(None);
             self.let_go();
         }
+        self.win_start = None;
         self.st.start_from_logo = what == What::Start && from.is_some();
         if what != What::Switcher && self.panel() == Some(&What::Switcher) {
             self.clear_switch();
@@ -3031,6 +3042,7 @@ impl App {
         match p.what {
             What::Switcher => self.clear_switch(),
             What::Start => {
+                self.win_start = None;
                 self.st.start_from_logo = false;
                 self.theirs.closed();
             }
@@ -4117,6 +4129,10 @@ fn in_sight<'a>(wins: &'a [wins::Win], behind: &'a [isize]) -> impl Iterator<Ite
     wins.iter().filter(|w| !w.minimized && !behind.contains(&w.hwnd) && !wins::elsewhere(w.hwnd))
 }
 
+fn pending_win_e(since: Option<Duration>, query: &str) -> bool {
+    query.is_empty() && since.is_some_and(|d| d < Duration::from_millis(1500))
+}
+
 fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BANDS]) -> Option<[f32; os::audio::BANDS]> {
     (listening && playing).then_some(incoming)
 }
@@ -4125,6 +4141,13 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 mod tests {
     use super::*;
 
+    #[test]
+    fn delayed_win_e_preserves_logo_and_active_searches() {
+        assert!(pending_win_e(Some(Duration::from_millis(350)), ""));
+        assert!(!pending_win_e(None, ""));
+        assert!(!pending_win_e(Some(Duration::from_millis(50)), "文件"));
+        assert!(!pending_win_e(Some(Duration::from_millis(1500)), ""));
+    }
     #[test]
     fn a_bar_next_to_a_game_is_still_measured() {
         assert_eq!(measure_every(true, false, true, 30), Some(5000));

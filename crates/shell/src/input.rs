@@ -1879,7 +1879,10 @@ impl App {
         };
         match k {
             Key::Language => self.look_at_keyboard(),
-            Key::Win => toggle(self, What::Start, true),
+            Key::Win => {
+                toggle(self, What::Start, true);
+                self.win_start = (self.panel() == Some(&What::Start)).then(Instant::now);
+            }
             Key::TaskView => self.task_view(self.here()),
             Key::System => {
                 let here = self.here();

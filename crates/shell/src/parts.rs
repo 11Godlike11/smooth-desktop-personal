@@ -49,10 +49,15 @@ fn task_manager(app: &App) -> bool {
     app.id.eq_ignore_ascii_case(TASKMGR) || app.target.eq_ignore_ascii_case(&TASK_PATH)
 }
 
+static ME: LazyLock<String> = LazyLock::new(|| std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
+
+pub fn file_window(w: &wins::Win) -> bool {
+    !w.exe.is_empty() && w.exe.eq_ignore_ascii_case(&ME) && wins::class(util::hwnd(w.hwnd)) == "RustExplorer"
+}
+
 /// Associate each part with the corresponding Windows pin. Grouping by EXE alone would
 /// put the file browser, task manager and shell together in one taskbar button.
 pub fn owner(w: &wins::Win, apps: &[App]) -> Option<String> {
-    static ME: LazyLock<String> = LazyLock::new(|| std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
     if w.exe.is_empty() || !w.exe.eq_ignore_ascii_case(&ME) {
         return None;
     }

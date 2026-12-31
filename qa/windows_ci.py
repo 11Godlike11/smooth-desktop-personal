@@ -27,6 +27,8 @@ TESTS = [
     "picker_shortcuts_follow_registry_and_protect_text_edits",
     "one_card_under_several_ids_stays_one_and_twins_stay_two",
     "poll_tells_pending_from_arrived_and_from_a_finished_worker",
+    "delayed_win_e_preserves_logo_and_active_searches",
+    "the_caret_goes_the_way_the_text_is_read",
     "keys::tests::",
     "capsule_shelf_fills_gaps",
     "floating_panels_leave_their_islands_in_place",

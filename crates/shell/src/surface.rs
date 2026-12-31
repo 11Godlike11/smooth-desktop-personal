@@ -31,6 +31,15 @@ pub struct Cx<'a> {
     pub lens: &'a Lens,
 }
 
+/// During IME composition the caret must stay at the exact position used by the candidate window.
+fn caret_motion(cx: &Cx) -> Option<Spring> {
+    let field = cx.st.field?;
+    if cx.st.drafts.get(&field).is_some_and(|t| t.preedit.is_some()) {
+        return None;
+    }
+    cx.motion.follow().map(|s| Spring::new(s.omega * 3.2, 1.0))
+}
+
 const TILE: f32 = 480.0;
 /// Where strip `i` begins and how high it is. It ends on a whole pixel, or two strips would share one,
 /// and what is translucent would show a line there.
@@ -231,11 +240,11 @@ impl Body {
             }
         }
         match (self.out.caret, &self.caret) {
-            (Some(r), Some(c)) => c.place(px(r, k))?,
+            (Some(r), Some(c)) => c.place(px(r, k), caret_motion(cx))?,
             (Some(r), None) => {
                 let c = Caret::new(cx.gfx, cx.st.pal.accent)?;
                 kids.InsertAtTop(&c.visual)?;
-                c.place(px(r, k))?;
+                c.place(px(r, k), None)?;
                 self.caret = Some(c);
             }
             (None, _) => {
@@ -731,7 +740,7 @@ impl Page {
                     kids.InsertAtTop(&c.visual)?;
                     self.caret = Some(c);
                 }
-                self.caret.as_ref().unwrap().place(px(r, k))?;
+                self.caret.as_ref().unwrap().place(px(r, k), caret_motion(cx))?;
             }
             None => {
                 if let Some(c) = self.caret.take() {
