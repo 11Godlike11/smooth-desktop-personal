@@ -598,8 +598,11 @@ impl Overlay {
             let (all, off) = (self.whole_screen(), (layout::strip(st) + REACH - 2.0) * self.scale);
             let r = self.edge.place(all, Seat { at: self.edge.turn(all).0 / 2.0, off, ..Default::default() });
             self.feeler.SetOffset(Vector3 { X: r.x.round(), Y: r.y.round(), Z: 0.0 })?;
-            if let (Err(_), Ok(b)) = (self.feeler.Brush(), self.gfx.compositor.CreateHostBackdropBrush()) {
-                self.feeler.SetBrush(&b)?;
+            // Creating the live brush is a compositor call, even when discarded.
+            if self.feeler.Brush().is_err() {
+                if let Ok(b) = self.gfx.compositor.CreateHostBackdropBrush() {
+                    self.feeler.SetBrush(&b)?;
+                }
             }
         }
         self.feeler.SetIsVisible(live)

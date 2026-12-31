@@ -156,6 +156,71 @@ pub struct Reveal {
     pub curve: [f32; 4],
 }
 
+/// A CPU mirror used only when a click interrupts the compositor, never to
+/// produce frames. The compositor still supplies the actual first value.
+#[derive(Clone, Copy, Debug)]
+pub struct RevealRun {
+    pub transition: Reveal,
+    start: Instant,
+    from: f32,
+    to: f32,
+}
+
+impl RevealRun {
+    /// Position and velocity in full panel lengths per second.
+    pub fn at(&self, now: Instant) -> (f32, f32) {
+        let elapsed = now.saturating_duration_since(self.start);
+        if elapsed >= self.transition.time {
+            return (self.to, 0.0);
+        }
+        let seconds = self.transition.time.as_secs_f32();
+        let t = elapsed.as_secs_f32() / seconds;
+        let [x1, y1, x2, y2] = self.transition.curve;
+        let cubic = |u: f32, a, b| 3.0 * u * (1.0 - u) * ((1.0 - u) * a + u * b) + u * u * u;
+        let slope = |u: f32, a, b| (1.0 - u).powi(2) * a + 2.0 * u * (1.0 - u) * (b - a) + u * u * (1.0 - b);
+        // Time is the x coordinate of the Bezier, not its parameter.
+        let (mut lo, mut hi) = (0.0, 1.0);
+        for _ in 0..20 {
+            let u = (lo + hi) * 0.5;
+            if cubic(u, x1, x2) < t {
+                lo = u
+            } else {
+                hi = u
+            }
+        }
+        let u = if elapsed.is_zero() { 0.0 } else { hi };
+        let distance = self.to - self.from;
+        let velocity = distance * slope(u, y1, y2) / (seconds * slope(u, x1, x2));
+        ((self.from + distance * cubic(u, y1, y2)).clamp(0.0, 1.0), velocity)
+    }
+}
+
+impl Reveal {
+    /// The frame reveals 1 - CROP * (1 - progress)^2 of the scaled page.
+    pub const CROP: f32 = 0.55;
+
+    /// Match the incoming tangent on reversal. Shorten the braking handle
+    /// near either endpoint so the panel never travels beyond its bounds.
+    pub fn start(mut self, now: Instant, open: bool, previous: Option<RevealRun>) -> RevealRun {
+        let to = if open { 1.0 } else { 0.0 };
+        let (from, velocity) = previous.map_or((1.0 - to, 0.0), |old| old.at(now));
+        let delta = to - from;
+        if !self.time.is_zero() && delta.abs() < 1.0 {
+            // Keep a few frames even if both clicks were in the same dispatch.
+            self.time = self.time.mul_f32(delta.abs().sqrt().max(0.36));
+            let travel = velocity * self.time.as_secs_f32();
+            if delta.abs() > 0.0001 && travel.abs() > 0.0001 {
+                let room = if travel > 0.0 { 1.0 - from } else { from };
+                let limit = room.min(0.32 * delta.abs());
+                let x = (limit / travel.abs()).clamp(0.04, self.curve[0]);
+                self.curve[0] = x;
+                self.curve[1] = (travel * x).clamp(-limit, limit) / delta;
+            }
+        }
+        RevealRun { transition: self, start: now, from, to }
+    }
+}
+
 impl Motion {
     fn k(&self) -> f32 {
         match self.speed {
@@ -178,19 +243,15 @@ impl Motion {
             Duration::from_secs_f32(ms / 1000.0 / self.k())
         }
     }
-    /// Start gently, cover most of the distance in the middle and brake to a
-    /// standstill. Small panels have less ground to cover. No spring tail.
-    pub fn reveal(&self, opening: bool, small: bool) -> Reveal {
-        let ms = match (opening, small) {
-            (true, false) => 216.0,
-            (false, false) => 176.0,
-            (true, true) => 176.0,
-            (false, true) => 144.0,
-        };
+    /// Pace by logical travel, independent of display scaling. Give large
+    /// panels more samples without slowing a compact tray by the same amount.
+    pub fn reveal(&self, opening: bool, extent: f32) -> Reveal {
+        let size = ((extent - 180.0) / 420.0).clamp(0.0, 1.0);
+        let ms = if opening { 188.0 + 64.0 * size } else { 166.0 + 50.0 * size };
         let curve = match (opening, self.style) {
-            (true, Style::Springy) => [0.28, 0.04, 0.30, 1.0],
-            (true, Style::Calm) => [0.30, 0.0, 0.42, 1.0],
-            (false, _) => [0.38, 0.0, 0.56, 1.0],
+            (true, Style::Springy) => [0.24, 0.0, 0.56, 1.0],
+            (true, Style::Calm) => [0.30, 0.0, 0.64, 1.0],
+            (false, _) => [0.32, 0.0, 0.69, 1.0],
         };
         Reveal { time: self.time(ms), curve }
     }
@@ -358,32 +419,76 @@ mod tests {
 
     #[test]
     fn panel_reveal_accelerates_and_lands_without_a_tail() {
-        // Sample the same cubic Bezier that Windows receives, at equal times.
-        let sample = |[x1, y1, x2, y2]: [f32; 4], t| {
-            let cubic = |u: f32, a, b| 3.0 * u * (1.0 - u) * ((1.0 - u) * a + u * b) + u * u * u;
-            let (mut lo, mut hi) = (0.0, 1.0);
-            for _ in 0..20 {
-                let u = (lo + hi) / 2.0;
-                if cubic(u, x1, x2) < t { lo = u } else { hi = u }
-            }
-            cubic(hi, y1, y2)
-        };
+        let now = Instant::now();
         for style in [Style::Springy, Style::Calm] {
-            for small in [true, false] {
-                let m = Motion { style, ..Motion::default() };
-                assert!(m.reveal(false, small).time < m.reveal(true, small).time);
-                assert!(m.reveal(true, small).time <= Duration::from_millis(220));
+            let m = Motion { style, ..Motion::default() };
+            assert!(m.reveal(true, 281.0).time - m.reveal(true, 280.0).time < Duration::from_millis(1));
+            for extent in [140.0, 280.0, 420.0, 600.0, 900.0] {
+                assert!(m.reveal(false, extent).time < m.reveal(true, extent).time);
+                assert!(m.reveal(true, extent).time <= Duration::from_millis(255));
                 for opening in [true, false] {
-                    let Reveal { time, curve } = m.reveal(opening, small);
-                    let at = |t| sample(curve, t);
+                    let run = m.reveal(opening, extent).start(now, opening, None);
+                    let time = run.transition.time;
+                    let at = |t| (run.at(now + time.mul_f32(t)).0 - run.from).abs();
                     assert!(at(0.1) < 0.12 && at(0.9) > 0.96);
                     assert!(at(0.5) - at(0.3) > at(0.2));
                     assert!((0..100).all(|i| at(i as f32 / 100.0) <= at((i + 1) as f32 / 100.0)));
-                    assert!(Motion { reduced: true, ..m }.reveal(opening, small).time.is_zero());
-                    assert!(Motion { speed: Speed::Snappy, ..m }.reveal(opening, small).time < time);
-                    assert!(Motion { speed: Speed::Relaxed, ..m }.reveal(opening, small).time > time);
+                    assert_eq!(run.at(now).1, 0.0);
+                    assert_eq!(run.at(now + time), (run.to, 0.0));
+                    assert!(Motion { reduced: true, ..m }.reveal(opening, extent).time.is_zero());
+                    assert!(Motion { speed: Speed::Snappy, ..m }.reveal(opening, extent).time < time);
+                    assert!(Motion { speed: Speed::Relaxed, ..m }.reveal(opening, extent).time > time);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn panel_frame_distances_stay_bounded_across_refresh_rates() {
+        let now = Instant::now();
+        for opening in [true, false] {
+            for extent in [160.0, 600.0] {
+                let run = Motion::default().reveal(opening, extent).start(now, opening, None);
+                for hz in [60, 90, 120, 144, 165, 240] {
+                    let frame = Duration::from_secs_f64(1.0 / hz as f64);
+                    // Check off-phase frames too, not only a click aligned with vsync.
+                    let mut peak = 0.0f32;
+                    for ms in 0..=255 {
+                        let t = now + Duration::from_millis(ms);
+                        let (a, b) = (run.at(t).0, run.at(t + frame).0);
+                        let page = |p: f32| p / (1.0 - Reveal::CROP * (1.0 - p).powi(2));
+                        assert!((page(b) - page(a)) * (b - a) >= 0.0);
+                        peak = peak.max((b - a).abs()).max((page(b) - page(a)).abs());
+                    }
+                    let budget = if extent < 180.0 { 0.153 } else { 0.116 };
+                    assert!(peak <= budget * 60.0 / hz as f32, "{opening} {extent} {hz} Hz peak {peak}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn panel_reversal_brakes_from_current_velocity_and_shortens_the_return() {
+        let now = Instant::now();
+        let m = Motion::default();
+        for open in [true, false] {
+            let initial = m.reveal(open, 600.0).start(now, open, None);
+            let back = m.reveal(!open, 600.0);
+            for ms in [40, 85, 110, 160] {
+                let turn = now + Duration::from_millis(ms);
+                let (x, v) = initial.at(turn);
+                let reversed = back.start(turn, !open, Some(initial));
+                let (x2, v2) = reversed.at(turn);
+                assert_eq!(x2, x);
+                assert!((v2 - v).abs() < 0.001, "{v2} vs {v}");
+                assert!(reversed.transition.time < back.time);
+                let end = turn + reversed.transition.time;
+                assert_eq!(reversed.at(end), (initial.from, 0.0));
+                let handle = x + (reversed.to - x) * reversed.transition.curve[1];
+                assert!((0.0..=1.0).contains(&handle));
+            }
+            let instant = Motion { reduced: true, ..m }.reveal(!open, 600.0).start(now, !open, Some(initial));
+            assert_eq!(instant.at(now), (initial.from, 0.0));
         }
     }
 

@@ -1709,7 +1709,7 @@ impl App {
                 }
             }
             Msg::Screens(v) => {
-                if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
+                if st.screens != v && !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
                     st.screens = v;
                     self.dirty |= topic::SOUND;
                 }
@@ -1896,8 +1896,12 @@ impl App {
                 self.dirty |= topic::APPS | topic::STATS;
             }
             Msg::Recent(v) => {
-                st.recent = v;
-                self.dirty |= topic::SEARCH;
+                // Start asks on every open. An unchanged reply should not
+                // rasterize the page and all its visible strips a second time.
+                if st.recent != v {
+                    st.recent = v;
+                    self.dirty |= topic::SEARCH;
+                }
             }
             Msg::Documents(turn, files) => {
                 if jobs::DOCUMENTS.counts(turn) && self.shown.menu.is_some() && !files.is_empty() {

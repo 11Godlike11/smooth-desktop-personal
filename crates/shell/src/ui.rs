@@ -674,33 +674,46 @@ pub mod tests {
         use smooth_motion::Motion;
         use std::time::{Duration, Instant};
         let easel = Easel::new();
-        for upright in [false, true] {
-            let glass = Glass::new_panel(&easel.gfx, (1280.0, 800.0), upright).unwrap();
+        for (x, y) in [(200.0, 546.0), (122.0, 120.0), (506.0, 84.0), (506.0, 300.0)] {
+            let glass = Glass::new_panel(&easel.gfx, (1280.0, 800.0)).unwrap();
             let page = easel.gfx.compositor.CreateContainerVisual().unwrap();
             glass.content.Children().unwrap().InsertAtTop(&page).unwrap();
             let shape = Shape { rect: rect(122.0, 84.0, 384.0, 462.0), radius: 20.0 };
             glass.move_to(shape, None).unwrap();
-            let origin = Some((200.0, 546.0));
+            let origin = Some((x, y));
             let m = Motion::default();
-            glass.reveal(origin, m.reveal(true, false)).unwrap();
+            glass.reveal(origin, m.reveal(true, shape.rect.h)).unwrap();
+            for node in [&glass.root, &glass.content, &glass.above] {
+                let pin = node.CenterPoint().unwrap();
+                assert_eq!((pin.X, pin.Y), (x, y));
+            }
             let start = Instant::now();
-            glass.reveal(None, m.reveal(false, false)).unwrap();
+            glass.reveal(None, m.reveal(false, shape.rect.h)).unwrap();
             assert!(glass.leaving() && !glass.visible() && glass.root.IsVisible().unwrap());
-            assert!(glass.tick(start + Duration::from_millis(100)).unwrap().is_some());
+            assert!(glass.tick(start + Duration::from_millis(32)).unwrap().is_some());
             assert!(page.Parent().is_ok());
             assert_eq!(page.Opacity().unwrap(), 1.0);
             assert_eq!(glass.root.Opacity().unwrap(), 1.0);
-            glass.reveal(origin, m.reveal(true, false)).unwrap();
+            glass.reveal(origin, m.reveal(true, shape.rect.h)).unwrap();
             assert!(glass.tick(start + Duration::from_secs(1)).unwrap().is_none());
             assert!(glass.visible() && !glass.leaving() && glass.root.IsVisible().unwrap());
             assert_eq!(glass.target().rect, shape.rect);
-            glass.reveal(None, m.reveal(false, false)).unwrap();
+            glass.reveal(None, m.reveal(false, shape.rect.h)).unwrap();
             glass.tick(Instant::now() + Duration::from_secs(1)).unwrap();
             assert!(!glass.root.IsVisible().unwrap());
             let m = Motion { reduced: true, ..m };
-            glass.reveal(origin, m.reveal(true, false)).unwrap();
+            glass.reveal(origin, m.reveal(true, shape.rect.h)).unwrap();
             assert!(glass.root.IsVisible().unwrap());
-            glass.reveal(None, m.reveal(false, false)).unwrap();
+            // Submit a braking tangent to the real Windows compositor without
+            // depending on scheduling precision or the CI display refresh rate.
+            let now = Instant::now();
+            let opening = Motion::default().reveal(true, shape.rect.h).start(now, true, None);
+            let back = Motion::default().reveal(false, shape.rect.h).start(now + Duration::from_millis(83), false, Some(opening));
+            assert!(back.transition.curve[1] < 0.0);
+            glass.reveal(None, back.transition).unwrap();
+            assert!(glass.leaving());
+            glass.reveal(origin, m.reveal(true, shape.rect.h)).unwrap();
+            glass.reveal(None, m.reveal(false, shape.rect.h)).unwrap();
             assert!(!glass.leaving() && !glass.root.IsVisible().unwrap());
         }
     }

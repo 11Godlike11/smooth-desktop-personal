@@ -1194,11 +1194,7 @@ pub struct Surface {
 impl Surface {
     /// `anchor`: the point that stays while the glass grows.
     pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32)) -> Result<Surface> {
-        let glass = if crate::overlay::folds(cx.st, what) {
-            Glass::new_panel(cx.gfx, overlay, cx.st.cfg.bar.edge.upright())?
-        } else {
-            Glass::new(cx.gfx, overlay)?
-        };
+        let glass = if crate::overlay::folds(cx.st, what) { Glass::new_panel(cx.gfx, overlay)? } else { Glass::new(cx.gfx, overlay)? };
         if matches!(what, What::Menu(_) | What::StartFolder(_)) {
             glass.over()?;
         }
@@ -1227,10 +1223,10 @@ impl Surface {
     /// The page stays on the glass from the first frame through the last.
     /// A single progress value drives uniform scale and the rounded clip.
     pub fn unfold(&self, motion: Motion, from: (f32, f32)) -> Result<()> {
-        self.glass.reveal(Some(from), motion.reveal(true, self.rect.w.max(self.rect.h) <= 280.0))
+        self.glass.reveal(Some(from), motion.reveal(true, self.rect.w.max(self.rect.h)))
     }
     pub fn fold(&self, motion: Motion) -> Result<()> {
-        self.glass.reveal(None, motion.reveal(false, self.rect.w.max(self.rect.h) <= 280.0))
+        self.glass.reveal(None, motion.reveal(false, self.rect.w.max(self.rect.h)))
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {

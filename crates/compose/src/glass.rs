@@ -3,7 +3,7 @@
 //! The shape is five numbers in one property set. Springs run on those numbers inside the
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
 use crate::gfx::Gfx;
-use smooth_motion::{Animated, Spring};
+use smooth_motion::{Animated, Reveal, RevealRun, Spring};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
 use std::cell::{Cell, RefCell};
@@ -109,8 +109,9 @@ pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
     props: CompositionPropertySet,
-    // Unclipped depth and reveal progress. Only anchored panels need these.
-    reveal: Option<(usize, CompositionPropertySet)>,
+    // Only consulted on a new click. Windows owns the per-frame progress.
+    panel: bool,
+    run: Cell<Option<RevealRun>>,
     backdrop: SpriteVisual,
     tint: SpriteVisual,
     /// Hardly a trace of white, and only while the glass is drawn anew.
@@ -136,12 +137,12 @@ const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
 
 impl Glass {
     pub fn new(gfx: &Rc<Gfx>, overlay: (f32, f32)) -> Result<Glass> {
-        Self::build(gfx, overlay, None)
+        Self::build(gfx, overlay, false)
     }
-    pub fn new_panel(gfx: &Rc<Gfx>, overlay: (f32, f32), upright: bool) -> Result<Glass> {
-        Self::build(gfx, overlay, Some(if upright { 2 } else { 3 }))
+    pub fn new_panel(gfx: &Rc<Gfx>, overlay: (f32, f32)) -> Result<Glass> {
+        Self::build(gfx, overlay, true)
     }
-    fn build(gfx: &Rc<Gfx>, overlay: (f32, f32), crop: Option<usize>) -> Result<Glass> {
+    fn build(gfx: &Rc<Gfx>, overlay: (f32, f32), panel: bool) -> Result<Glass> {
         let c = &gfx.compositor;
         let props = c.CreatePropertySet()?;
         for n in NAMES.iter().chain(&[h!("ax"), h!("ay")]) {
@@ -196,32 +197,31 @@ impl Glass {
         kids.InsertAtTop(&shadow)?;
         kids.InsertAtTop(&body)?;
         kids.InsertAtTop(&rim)?;
-        let reveal = if let Some(axis) = crop {
-            // Keep icons, the focus ring and the page inside the very same rounded clip.
-            // Scale uniformly about the button. Reveal the far edge a little later
-            // without stretching text, introducing an opacity track or moving siblings.
+        if panel {
             body.Children()?.InsertAtTop(&above)?;
-            let gate = c.CreatePropertySet()?;
-            gate.InsertScalar(h!("progress"), 0.0)?;
-            gate.InsertScalar(h!("depth"), 0.0)?;
-            let bind = |e: &HSTRING| -> Result<ExpressionAnimation> {
-                let x = c.CreateExpressionAnimationWithExpression(e)?;
-                x.SetReferenceParameter(h!("gate"), &gate)?;
-                Ok(x)
-            };
-            root.StartAnimation(h!("Scale"), &bind(h!("Vector3(gate.progress, gate.progress, 1)"))?)?;
-            props.StartAnimation(NAMES[axis], &bind(h!("gate.depth * (0.72 + 0.28 * gate.progress)"))?)?;
-            Some((axis, gate))
+            props.InsertScalar(h!("progress"), 0.0)?;
+            // Move the entire rounded frame, including rim and shadow, about
+            // the real button. Never animate its depth a second time relative
+            // to a different anchor (e.g. an upward-opening context menu).
+            let uniform = |s: &str| expr(&HSTRING::from(format!("Vector3({s}, {s}, 1)")));
+            let p = "Min(1.0, Max(0.0, g.progress))";
+            root.StartAnimation(h!("Scale"), &uniform(p)?)?;
+            // Keep text larger inside the moving clip. The relative crop
+            // 0.55 * (1-p)^2 starts and ends at rest with the panel, and
+            // the combined scale p/(1-crop) is monotone from zero to one.
+            let inside = uniform(&format!("1.0 / (1.0 - {} * (1.0 - {p}) * (1.0 - {p}))", Reveal::CROP))?;
+            content.StartAnimation(h!("Scale"), &inside)?;
+            above.StartAnimation(h!("Scale"), &inside)?;
         } else {
             kids.InsertAtTop(&above)?;
-            None
-        };
+        }
         root.SetIsVisible(false)?;
         Ok(Glass {
             gfx: gfx.clone(),
             root,
             props,
-            reveal,
+            panel,
+            run: Cell::new(None),
             backdrop,
             tint,
             veil,
@@ -349,29 +349,34 @@ impl Glass {
         self.move_to(shape, None)
     }
 
-    fn dimension(&self, i: usize) -> (&CompositionPropertySet, &'static HSTRING) {
-        match &self.reveal {
-            Some((axis, gate)) if i == *axis => (gate, h!("depth")),
-            _ => (&self.props, NAMES[i]),
-        }
-    }
     pub fn is_panel(&self) -> bool {
-        self.reveal.is_some()
+        self.panel
     }
     /// A closing panel stays fully painted, but leaves hit testing at once.
     /// On reversal the implicit first key is the current compositor value.
-    pub fn reveal(&self, origin: Option<(f32, f32)>, transition: smooth_motion::Reveal) -> Result<()> {
-        let Some((_, gate)) = &self.reveal else { return Err(Error::from_hresult(windows::Win32::Foundation::E_UNEXPECTED)) };
+    pub fn reveal(&self, origin: Option<(f32, f32)>, transition: Reveal) -> Result<()> {
+        if !self.panel {
+            return Err(Error::from_hresult(windows::Win32::Foundation::E_UNEXPECTED));
+        }
+        let gate = &self.props;
         let open = origin.is_some();
         let to = if open { 1.0 } else { 0.0 };
         if let Some((x, y)) = origin {
             if !self.leaving() {
                 self.root.SetCenterPoint(Vector3 { X: x, Y: y, Z: 0.0 })?;
+                // A folder icon can lie outside its flyout. Keep the cropped
+                // content covering the entire frame even in that case.
+                let r = self.target().rect;
+                let pin = Vector3 { X: x.clamp(r.x, r.right()), Y: y.clamp(r.y, r.bottom()), Z: 0.0 };
+                self.content.SetCenterPoint(pin)?;
+                self.above.SetCenterPoint(pin)?;
             }
             self.root.SetIsVisible(true)?;
         }
-        let time = transition.time;
+        let run = transition.start(Instant::now(), open, self.run.get());
+        let time = run.transition.time;
         if time.is_zero() {
+            self.run.set(Some(run));
             gate.StopAnimation(h!("progress"))?;
             gate.InsertScalar(h!("progress"), to)?;
             self.retire_at.set(None);
@@ -379,13 +384,14 @@ impl Glass {
             return self.root.SetIsVisible(open);
         }
         let c = &self.gfx.compositor;
-        let [x1, y1, x2, y2] = transition.curve;
+        let [x1, y1, x2, y2] = run.transition.curve;
         let ease = c.CreateCubicBezierEasingFunction(Vector2 { X: x1, Y: y1 }, Vector2 { X: x2, Y: y2 })?;
         let progress = c.CreateScalarKeyFrameAnimation()?;
         progress.SetStopBehavior(AnimationStopBehavior::LeaveCurrentValue)?;
         progress.InsertKeyFrameWithEasingFunction(1.0, to, &ease)?;
         progress.SetDuration(span(time))?;
         gate.StartAnimation(h!("progress"), &progress)?;
+        self.run.set(Some(run));
         self.visible.set(open);
         // Allow the compositor to present the final frames before recycling the visual.
         self.retire_at.set((!open).then(|| Instant::now() + time + Duration::from_millis(34)));
@@ -400,8 +406,7 @@ impl Glass {
             if a.target() == target[i] && (spring.is_some() || a.settled(now)) {
                 continue;
             }
-            let (props, name) = self.dimension(i);
-            drive(&self.gfx.compositor, props, name, a, target[i], spring, now)?;
+            drive(&self.gfx.compositor, &self.props, NAMES[i], a, target[i], spring, now)?;
         }
         Ok(())
     }
@@ -412,8 +417,7 @@ impl Glass {
         for (i, a) in self.values.borrow_mut().iter_mut().enumerate() {
             if a.settled(now) {
                 let to = a.target();
-                let (props, name) = self.dimension(i);
-                drive(&self.gfx.compositor, props, name, a, to, None, now)?;
+                drive(&self.gfx.compositor, &self.props, NAMES[i], a, to, None, now)?;
             }
         }
         Ok(())
