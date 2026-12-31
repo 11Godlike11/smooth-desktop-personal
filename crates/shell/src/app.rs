@@ -2407,6 +2407,7 @@ impl App {
         keys::ALT_TAB.store(alt_tab, Relaxed);
         let overview = !self.run.trial && g.replace_taskbar;
         keys::TASK_VIEW.store(overview, Relaxed);
+        keys::SHOW_DESKTOP.store(overview && !self.run.hands_off, Relaxed);
         keys::SAME_APP.store(alt_tab && self.st.cfg.switcher.same_app, Relaxed);
         keys::VOLUME.store(on && g.media_keys, Relaxed);
         // The list of Windows does the job when ours has nothing to show.

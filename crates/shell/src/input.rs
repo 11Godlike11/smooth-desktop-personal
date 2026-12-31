@@ -1911,6 +1911,7 @@ impl App {
                 self.win_start = (self.panel() == Some(&What::Start)).then(Instant::now);
             }
             Key::TaskView => self.task_view(self.here()),
+            Key::ShowDesktop => self.show_desktop(),
             Key::System => {
                 let here = self.here();
                 if self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::System) && m.monitor == here) {

@@ -10,6 +10,9 @@ use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects, INFINITE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_D, VK_F4, VK_LCONTROL, VK_LEFT, VK_LWIN, VK_RIGHT};
 
+mod show;
+pub use show::toggle as show_desktop;
+
 const PLACE: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

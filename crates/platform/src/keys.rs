@@ -28,6 +28,8 @@ pub enum Key {
     Find,
     /// Win+Tab toggles a persistent overview. Releasing Win does not accept a window.
     TaskView,
+    /// Plain Win+D while we own the taskbar. Ctrl+Win+D still creates a Windows desktop.
+    ShowDesktop,
     /// Win+V: what was copied.
     Clips,
     /// Win+Shift+S or bare Print Screen opens the built-in region selector.
@@ -71,6 +73,7 @@ pub static FILES: AtomicBool = AtomicBool::new(false);
 pub static TASKS: AtomicBool = AtomicBool::new(false);
 pub static FIND: AtomicBool = AtomicBool::new(false);
 pub static TASK_VIEW: AtomicBool = AtomicBool::new(false);
+pub static SHOW_DESKTOP: AtomicBool = AtomicBool::new(false);
 /// Whether anybody wants to know of `Key::Language`: 1 for another language, 2 also for another way to write the same one.
 pub static LANGUAGE: AtomicU8 = AtomicU8::new(0);
 /// Whether anybody wants to know of `Key::Lock`.
@@ -108,6 +111,8 @@ struct Machine {
     alt: bool,
     /// Alt as Windows held it before this event. A remapping tool may swallow the Alt that we saw and send Win instead.
     held_alt: bool,
+    /// Ctrl may have been held before this hook was installed.
+    held_ctrl: bool,
     shift: bool,
     /// Windows itself has seen a Shift key held during this press, and when that began.
     shift_async: bool,
@@ -133,6 +138,7 @@ impl Default for Machine {
             with: false,
             alt: false,
             held_alt: false,
+            held_ctrl: false,
             shift: false,
             shift_async: false,
             shift_at: 0,
@@ -166,6 +172,7 @@ struct On {
     tasks: bool,
     find: bool,
     task_view: bool,
+    show_desktop: bool,
     switching: bool,
     /// This is the key above Tab, and Alt with it is ours. What it types depends on the keyboard.
     above_tab: bool,
@@ -192,6 +199,7 @@ impl Machine {
     fn agree(&mut self, vk: u16, h: Held, now: u32) {
         let win = matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN);
         self.held_alt = h.alt;
+        self.held_ctrl = h.ctrl;
         if matches!(VIRTUAL_KEY(vk), VK_LMENU | VK_RMENU | VK_MENU | VK_LSHIFT | VK_RSHIFT | VK_SHIFT | VK_LCONTROL | VK_RCONTROL | VK_CONTROL) {
             // These change with this very event.
             return;
@@ -315,8 +323,8 @@ impl Machine {
         // Together with another key they can be the shortcut of a program, and Windows takes them for the volume if nobody does.
         let plain = !self.win && !self.alt && !self.shift && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize];
         // Keep repeats with the original press, even when Win/Shift is let go first
-        // or the capture window causes the active settings to change.
-        if matches!(v, VK_S | VK_SNAPSHOT) && down && was && self.eaten[vk as usize] {
+        // or a new foreground window causes the active settings to change.
+        if matches!(v, VK_D | VK_S | VK_SNAPSHOT) && down && was && self.eaten[vk as usize] {
             return Verdict { swallow: true, ..Verdict::default() };
         }
         if v == VK_SNAPSHOT {
@@ -392,6 +400,7 @@ impl Machine {
             if !self.alt && !ctrl {
                 let k = match vk {
                     0x09 if on.task_view && !self.shift => Some(Key::TaskView),
+                    0x44 if on.show_desktop && down && !was && !self.shift && !self.held_alt && !self.held_ctrl && !self.down[VK_CONTROL.0 as usize] => Some(Key::ShowDesktop),
                     0x45 if on.files && !self.shift => Some(Key::Files),
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
                     0x53 if self.shift && on.snip && !on.win_only && !on.locked && down && !was && !self.down[VK_CONTROL.0 as usize] => Some(Key::Snip),
@@ -416,7 +425,8 @@ impl Machine {
             if self.hidden {
                 self.win_at = now;
                 let alone = !self.alt && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize];
-                if alone && native(v, self.shift) {
+                // Do not reinterpret a modified D or a key repeat as a desktop toggle.
+                if alone && !(v == VK_D && on.show_desktop) && native(v, self.shift) {
                     return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Native(vk, self.shift)) };
                 }
             }
@@ -588,6 +598,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     tasks: TASKS.load(Relaxed),
                     find: FIND.load(Relaxed),
                     task_view: TASK_VIEW.load(Relaxed),
+                    show_desktop: SHOW_DESKTOP.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // By its place on the keyboard.
                     above_tab: k.scanCode == 0x29 && !k.flags.contains(LLKHF_EXTENDED) && SAME_APP.load(Relaxed),
@@ -615,8 +626,13 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 let probe = STATE.with_borrow_mut(|(m, post)| {
                     m.agree(vk, h, k.time);
-                    // Let Win+Tab replace a stale switcher without first selecting its highlighted window.
-                    let pending_view = on.task_view && down && (matches!(v, VK_LWIN | VK_RWIN) || m.win && v == VK_TAB);
+                    // Win+Tab and Win+D dismiss a stale switcher without selecting its highlighted window.
+                    let pending_view = down && match v {
+                        VK_LWIN | VK_RWIN => on.task_view || on.show_desktop,
+                        VK_TAB => m.win && on.task_view,
+                        VK_D => m.win && on.show_desktop,
+                        _ => false,
+                    };
                     if on.switching && !m.alt && !h.alt && !pending_view {
                         // Alt was released where we could not see it.
                         SWITCHING.store(false, Relaxed);
@@ -651,7 +667,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     // Before the shell gets to it, so the next key already goes to the switcher.
                     match key {
                         Key::Switch(_) | Key::SwitchApp(_) => SWITCHING.store(true, Relaxed),
-                        Key::TaskView => SWITCHING.store(false, Relaxed),
+                        Key::TaskView | Key::ShowDesktop => SWITCHING.store(false, Relaxed),
                         _ => {}
                     }
                     STATE.with_borrow(|(_, post)| {
@@ -724,6 +740,7 @@ mod tests {
         tasks: false,
         find: false,
         task_view: false,
+        show_desktop: false,
         switching: false,
         above_tab: false,
         deaf: false,
@@ -736,6 +753,53 @@ mod tests {
     const LWIN: u16 = VK_LWIN.0;
     const ALT: u16 = VK_LMENU.0;
     const TAB: u16 = VK_TAB.0;
+
+    #[test]
+    fn win_d_toggles_once_and_never_types_d_or_opens_start_on_release() {
+        let desktop = On { show_desktop: true, task_view: true, ..DESKTOP };
+        let d = VK_D.0;
+        for win in [LWIN, VK_RWIN.0] {
+            for on in [&desktop, &On { switching: true, ..desktop }, &On { win: false, their_start: true, ..desktop }, &On { win: false, win_only: true, deaf: true, ..desktop }] {
+                let mut m = Machine::default();
+                let v = run(&mut m, on, &[(win, true), (d, true), (d, true), (win, false), (d, true), (d, false)]);
+                assert_eq!(v.iter().filter_map(|v| v.key).collect::<Vec<_>>(), [Key::ShowDesktop]);
+                assert!(v[1].mask && v[3].mask);
+                assert!([1, 2, 4, 5].iter().all(|&i| v[i].swallow));
+                assert!(run(&mut m, on, &chord(&[d])).iter().all(|v| *v == Verdict::default()));
+                let again = run(&mut m, on, &chord(&[win, d]));
+                assert_eq!(again.iter().filter_map(|v| v.key).collect::<Vec<_>>(), [Key::ShowDesktop]);
+                assert!(again[1].swallow && again[2].swallow && again[3].mask);
+            }
+            let mut m = Machine::default();
+            run(&mut m, &desktop, &[(win, true), (d, true)]);
+            let v = run(&mut m, &DESKTOP, &[(d, true), (d, false), (win, false)]);
+            assert!(v[0].swallow && v[1].swallow && v[2].mask && v.iter().all(|v| v.key.is_none()));
+        }
+    }
+
+    #[test]
+    fn win_d_leaves_modified_shortcuts_and_minimize_all_with_windows() {
+        let on = On { show_desktop: true, task_view: true, ..DESKTOP };
+        for win in [LWIN, VK_RWIN.0] {
+            for modifier in [VK_LCONTROL, VK_RCONTROL, VK_CONTROL, VK_LSHIFT, VK_RSHIFT, VK_LMENU, VK_RMENU] {
+                for keys in [[win, modifier.0, VK_D.0], [modifier.0, win, VK_D.0]] {
+                    assert!(run(&mut Machine::default(), &on, &chord(&keys)).iter().all(|v| *v == Verdict::default()), "{keys:?}");
+                }
+            }
+            for keys in [vec![win, VK_M.0], vec![win, VK_LSHIFT.0, VK_M.0], vec![win, VK_LCONTROL.0, VK_F4.0], vec![win, VK_RCONTROL.0, VK_LEFT.0], vec![win, VK_LCONTROL.0, VK_RIGHT.0]] {
+                assert!(run(&mut Machine::default(), &on, &chord(&keys)).iter().all(|v| *v == Verdict::default()), "{keys:?}");
+            }
+            // The hook missed Ctrl-down. A repeat after Ctrl-up must still follow the native press.
+            let mut m = Machine::default();
+            m.step(win, true, &on, 0, false);
+            let held = Held { win: true, ctrl: true, alt: false, shift: false };
+            for (time, ctrl) in [(1, true), (2, false)] {
+                m.agree(VK_D.0, Held { ctrl, ..held }, time);
+                assert_eq!(m.step(VK_D.0, true, &on, time, false), Verdict::default());
+            }
+            assert!(run(&mut m, &on, &[(VK_D.0, false), (win, false)]).iter().all(|v| *v == Verdict::default()));
+        }
+    }
 
     #[test]
     fn smooth_task_view_never_steals_virtual_desktop_shortcuts() {
