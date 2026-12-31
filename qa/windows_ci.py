@@ -15,6 +15,11 @@ EXE = "SmoothDesktopPersonal.exe"
 MARKER = Path("release/version.txt")
 STABLE = re.compile(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 TESTS = [
+    "it_is_gone_at_once_without_animations",
+    "a_fade_can_turn_round",
+    "popup_stays_in_the_work_area",
+    "stale_preview_requests_are_skipped",
+    "store_fallback_respects_cancellation_and_paths",
     "filters_reach_the_windows_index",
     "everything_scopes_keep_queries_literal",
     "only_what_was_asked_for",

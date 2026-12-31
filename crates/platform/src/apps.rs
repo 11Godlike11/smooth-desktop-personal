@@ -559,6 +559,20 @@ fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
     }
 }
 
+/// Try direct activation only for a packaged app if the Apps folder failed.
+fn retry_store(id: &str, error: HRESULT) -> bool {
+    error != ERROR_CANCELLED.to_hresult() && !id.contains(['\\', '/', ':'])
+        && id.split_once('!').is_some_and(|(package, app)| !package.is_empty() && !app.is_empty() && !app.contains('!'))
+}
+
+fn activate(id: &str) -> Result<()> {
+    unsafe {
+        let all: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_ALL)?;
+        let _ = CoAllowSetForegroundWindow(&all, None);
+        all.ActivateApplication(&HSTRING::from(id), None, AO_NONE).map(drop)
+    }
+}
+
 pub fn launch(id: &str, admin: bool) -> Result<()> {
     unsafe {
         // Programs may have a part of their own in the starting of files, and most of those want a thread of this kind.
@@ -584,6 +598,7 @@ pub fn launch(id: &str, admin: bool) -> Result<()> {
     start(&format!("shell:AppsFolder\\{id}"), "", false).or_else(|e| {
         if e.code() == ERROR_CANCELLED.to_hresult() { return Err(e); }
         if id == EXPLORER { return start(&crate::util::explorer(), "", false); }
+        if retry_store(id, e.code()) && activate(id).is_ok() { return Ok(()); }
         // The list of apps can be wrong where the program is not.
         let (target, args) = behind(id);
         if !Path::new(&target).is_file() { Err(e) } else { start(&target, &args, false) }
@@ -998,6 +1013,15 @@ pub fn watch(post: Post<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn store_fallback_respects_cancellation_and_paths() {
+        let id = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
+        assert!(retry_store(id, E_FAIL));
+        assert!(!retry_store(id, ERROR_CANCELLED.to_hresult()));
+        for other in [EXPLORER, r"C:\Apps!\tool.exe", "steam://run/5", "shell:AppsFolder\\a!b", "tool.exe", "!app", "package!", "x!y!z"] {
+            assert!(!retry_store(other, E_FAIL), "{other}");
+        }
+    }
     #[test]
     fn reads_the_number_of_a_class() {
         let g = GUID::from_u128(0x849d5497_0c74_4be8_a4e0_6f1b2a4f2c11);

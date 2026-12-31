@@ -139,7 +139,7 @@ cargo test --locked -p smooth-shell --bin smooth-desktop views::find::tests
 
 也可在 Linux 上使用 Rust stable 的 `x86_64-pc-windows-gnu` 目标与 MinGW-w64 交叉编译，命令为 `cargo build --locked --release --target x86_64-pc-windows-gnu -p smooth-shell`。交叉编译需配置对应链接器及 windres。区分大小写的主机可在链接器搜索目录为 SDK 导入库 WebView2Loader.dll.lib 提供 libWebView2Loader.dll.a 别名。将输出改名为 SmoothDesktopPersonal.exe，GNU 包需要将锁定依赖 webview2-com-sys 的 x64/WebView2Loader.dll 放在可执行文件旁。
 
-- 基于 [laroping/smooth-desktop 1.0.5](https://github.com/laroping/smooth-desktop/tree/9b5fa6a324064f4b096a4f945b89af17038768d1)，上游整合审查至 [Smooth Desktop 1.0.12](https://github.com/laroping/smooth-desktop/tree/291ac37909bf2336b6db121a58601035af5cca74)，修改日期 2027-01-01。
+- 基于 [laroping/smooth-desktop 1.0.5](https://github.com/laroping/smooth-desktop/tree/9b5fa6a324064f4b096a4f945b89af17038768d1)，上游整合审查至 [Smooth Desktop 1.0.13](https://github.com/laroping/smooth-desktop/tree/efadc1f2482797221ba54bb15980132a3586c8c4)，修改日期 2027-01-01。
 - 桌面栏及核心同步到 [fursonek/smooth 0.7.1](https://github.com/fursonek/smooth/tree/0b93af734ee2cc3ff02f89d10e24eb874bd22107)，保留 WinRust 工具集成和自用改动。项目沿用 [GPL 3.0](LICENSE)。
 - 文件管理器、任务管理器及共用模块源自 [WinRust](https://github.com/HuhDept/WinRust)，© 2026 Lemxy，修改后继续保留 [MIT 和 Apache-2.0 许可](licenses/winrust/)。
 - WebView2Loader.dll 为 Microsoft WebView2 SDK 的 x64 加载器。网页和 PDF 预览还需系统中的 WebView2 Runtime。
