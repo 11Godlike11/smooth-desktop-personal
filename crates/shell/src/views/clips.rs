@@ -21,7 +21,12 @@ const CELL: f32 = 138.0;
 /// How many rows Page Up and Page Down go.
 pub const PAGE: usize = 6;
 
-pub fn size(ctx: Ctx) -> (f32, f32) {
+pub const GRIP: f32 = PAD;
+
+pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    if matches!(st.cfg.general.clips_at, smooth_core::config::ClipsAt::Caret | smooth_core::config::ClipsAt::Pointer) {
+        return (480.0f32.min(ctx.w - 24.0), 408.0f32.min(ctx.h - 24.0));
+    }
     (800.0f32.min(ctx.w - 24.0), (PAD + TOP + 12.0 + LIST + 12.0 + 20.0 + PAD).min(ctx.h - 24.0))
 }
 fn grid(st: &State) -> bool {
@@ -31,6 +36,9 @@ fn grid(st: &State) -> bool {
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
+    if crate::overlay::detached_clips(st, &What::Clips) {
+        ui.p.fill(rect(a.cx() - 20.0, 7.0, 40.0, 4.0), 2.0, c.faint.alpha(0.55));
+    }
     let mut top = a.cut_top(TOP);
     let sorts: Vec<_> = Sort::ALL.iter().map(|s| (sort_name(*s).to_string(), *s == st.sort, Act::Sort(*s))).collect();
     let w: f32 = sorts.iter().map(|s| ui.p.measure(&s.0, 12.5, 600) + 26.0).fold(0.0, f32::max) * sorts.len() as f32;
@@ -92,11 +100,16 @@ pub fn draw(ui: &mut Ui) {
         ui.out.body = Some((a, st.clips.len().div_ceil(COLS) as f32 * CELL));
         return;
     }
-    let side = a.cut_right(a.w * 0.42);
-    a.cut_right(14.0);
+    let side = if a.w >= 600.0 {
+        let side = a.cut_right(a.w * 0.42);
+        a.cut_right(14.0);
+        Some(side)
+    } else {
+        None
+    };
     let pins = pins(st);
     ui.out.body = Some((a, st.clips.len() as f32 * ROW + if pins > 0 { HEAD * if pins < st.clips.len() { 2.0 } else { 1.0 } } else { 0.0 }));
-    if let Some(i) = chosen {
+    if let Some((i, side)) = chosen.zip(side) {
         closer(ui, i, side);
     }
 }

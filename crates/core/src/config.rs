@@ -19,6 +19,10 @@ macro_rules! choice {
 }
 
 choice!(
+    /// Clipboard placement is independent of other widgets. Pill follows the bar's original policy.
+    ClipsAt { Caret, Pointer, Middle, Pill }
+);
+choice!(
     /// Where on the screen the bar is. At the left and the right it stands upright.
     Edge { Bottom, Top, Left, Right }
 );
@@ -443,6 +447,9 @@ pub struct General {
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
+    pub clips_at: ClipsAt,
+    pub snip_key: bool,
+    pub print_screen: bool,
     /// Win+S opens our search, not that of Windows.
     pub search_key: bool,
     pub find_key: bool,
@@ -1176,6 +1183,9 @@ impl Default for General {
             alt_tab: true,
             media_keys: true,
             clips_key: true,
+            clips_at: ClipsAt::Caret,
+            snip_key: false,
+            print_screen: false,
             search_key: true,
             find_key: true,
             touchpad_gestures: false,
@@ -1616,6 +1626,22 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn clipboard_placement_and_capture_keys_upgrade_independently() {
+        let old = Config::parse("[general]\nclips_key = false");
+        assert!(!old.general.clips_key && !old.general.snip_key && !old.general.print_screen);
+        assert_eq!(old.general.clips_at, ClipsAt::Caret);
+        for &placement in ClipsAt::ALL {
+            for (win, print) in [(true, false), (false, true), (true, true)] {
+                let mut cfg = old.clone();
+                cfg.general.clips_at = placement;
+                cfg.general.snip_key = win;
+                cfg.general.print_screen = print;
+                assert_eq!(Config::parse(&toml::to_string_pretty(&cfg).unwrap()), cfg);
+                assert_eq!(cfg.reset(&["general.clips_at", "general.snip_key", "general.print_screen"]), old);
+            }
+        }
+    }
     use super::*;
     #[test]
     fn start_logo_styles_round_trip_without_losing_the_chosen_picture() {

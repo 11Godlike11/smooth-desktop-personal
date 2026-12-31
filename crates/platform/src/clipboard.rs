@@ -1,5 +1,6 @@
 //! Reading and writing the clipboard. Anything a password manager marks as secret is ignored.
 use crate::image::Pixels;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::Threading::GetCurrentProcess;
@@ -261,6 +262,67 @@ fn as_dib(p: &Pixels) -> Vec<u8> {
     }
     b
 }
+// The temporary capture window may be gone when the listener asks who copied
+// the picture. Match the exact clipboard change, not a time window after PrtSc.
+static CAPTURE: AtomicU32 = AtomicU32::new(0);
+
+pub fn is_capture(sequence: u32) -> bool {
+    sequence != 0 && CAPTURE.load(Ordering::Acquire) == sequence
+}
+
+// BitBlt does not define alpha. Store the crop as an opaque bottom-up CF_DIB,
+// leaving out the pixels on either side of each selected row.
+fn crop_rows(dst: &mut [u8], src: &[u8], stride: usize, width: usize) {
+    for (to, from) in dst.chunks_exact_mut(width).rev().zip(src.chunks(stride)) {
+        to.copy_from_slice(&from[..width]);
+        for a in to[3..].iter_mut().step_by(4) {
+            *a = 255;
+        }
+    }
+}
+
+/// Copy a rectangle from a top-down BGRA frame, starting at its first selected pixel.
+/// Prepare the image before locking the clipboard so a large crop cannot block readers.
+pub fn write_crop(owner: isize, source: &[u8], stride: usize, w: u32, h: u32) -> bool {
+    if w == 0 || h == 0 || w > 20_000 || h > 20_000 || w as usize * h as usize > crate::image::MOST_PIXELS {
+        return false;
+    }
+    let width = w as usize * 4;
+    if stride < width || stride.checked_mul(h as usize - 1).and_then(|n| n.checked_add(width)).is_none_or(|n| n > source.len()) {
+        return false;
+    }
+    let header = BITMAPINFOHEADER { biSize: 40, biWidth: w as i32, biHeight: h as i32, biPlanes: 1, biBitCount: 32, ..Default::default() };
+    let len = width * h as usize;
+    unsafe {
+        let Ok(g) = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, len + 40) else { return false };
+        let ptr = GlobalLock(g).cast::<u8>();
+        if !ptr.is_null() {
+            ptr.cast::<BITMAPINFOHEADER>().write_unaligned(header);
+            crop_rows(std::slice::from_raw_parts_mut(ptr.add(40), len), source, stride, width);
+            let _ = GlobalUnlock(g);
+            if let Some(_open) = Open::within(owner, 100) {
+                if EmptyClipboard().is_ok() && SetClipboardData(CF_DIB.0 as u32, Some(HANDLE(g.0))).is_ok() {
+                    CAPTURE.store(GetClipboardSequenceNumber(), Ordering::Release);
+                    return true;
+                }
+            }
+        }
+        let _ = GlobalFree(Some(g));
+        false
+    }
+}
+
+#[test]
+fn capture_rows_reverse_and_skip_padding() {
+    let mut dst = [0; 8];
+    crop_rows(&mut dst, &[1, 2, 3, 0, 9, 9, 9, 9, 4, 5, 6, 0], 8, 4);
+    assert_eq!(dst, [4, 5, 6, 255, 1, 2, 3, 255]);
+    assert!(!is_capture(0));
+    assert!(!write_crop(0, &dst, 8, 1, 2));
+    assert!(!write_crop(0, &dst, usize::MAX, 1, 2));
+    assert!(!write_crop(0, &dst, 3, 1, 1));
+}
+
 fn put(format: u32, data: &[u8]) -> bool {
     unsafe {
         let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, data.len()) else { return false };

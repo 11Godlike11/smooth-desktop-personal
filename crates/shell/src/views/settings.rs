@@ -494,7 +494,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.shots",
             "alerts.downloads",
         ],
-        Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "general.find_key", "general.touchpad_gestures", "switcher.same_app"],
+        Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.clips_at", "general.snip_key", "general.print_screen", "general.search_key", "general.find_key", "general.touchpad_gestures", "switcher.same_app"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
@@ -1300,6 +1300,13 @@ fn keys(l: &mut List) {
     l.toggle("Win+V", if cfg.feeds.clipboard { tr("What you copied, with pictures and a search") } else { tr("Needs “Remember what I copy”, under Privacy") }, cfg.general.clips_key, |c| {
         c.general.clips_key ^= true
     });
+    l.pick(tr("Clipboard position"), tr("Drag the top handle to move the floating panel"), picks!(cfg.general.clips_at, general.clips_at;
+        tr("Text cursor") => ClipsAt::Caret, tr("Pointer") => ClipsAt::Pointer, tr("In the middle") => ClipsAt::Middle, tr("Original pill") => ClipsAt::Pill));
+    l.section(tr("Screenshots"));
+    l.toggle("Win+Shift+S", tr("Select an area with Smooth instead of Windows"), cfg.general.snip_key, |c| c.general.snip_key ^= true);
+    l.toggle("Print Screen", tr("Use Smooth for Print Screen alone"), cfg.general.print_screen, |c| c.general.print_screen ^= true);
+    l.note(tr("Drag to copy an area. Esc or right-click cancels. Screenshot previews are under Notifications."));
+    l.section(tr("Search and gestures"));
     if cfg.general.win_key {
         l.toggle("Win+S", tr("Opens this search. Switched off, that of Windows"), cfg.general.search_key, |c| c.general.search_key ^= true);
     }

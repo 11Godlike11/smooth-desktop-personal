@@ -224,13 +224,13 @@ pub fn clips(link: &Link) -> Sender<()> {
             }
             // Asked first: the program may be gone once its picture has been read.
             let from = os::clipboard::owner_program().unwrap_or_default();
-            let shot = || is_shot(&from, os::keys::since_snip());
+            let shot = |sequence| os::clipboard::is_capture(sequence) || is_shot(&from, os::keys::since_snip());
             let plain = |kind| Some(Copied { kind, picture: None, small: None });
             let c = os::clipboard::read_changed(reader, &mut sequence).and_then(|c| match c {
                 os::clipboard::Clip::Text(t) => plain(StashKind::Text(t)),
                 os::clipboard::Clip::Files(f) => plain(StashKind::Files(f)),
-                os::clipboard::Clip::Image(p) => keep_picture(&p, None, shot()),
-                os::clipboard::Clip::Png(b) => keep_picture(&os::image::decode(&b, 0).ok()?, Some(&b), shot()),
+                os::clipboard::Clip::Image(p) => keep_picture(&p, None, shot(sequence)),
+                os::clipboard::Clip::Png(b) => keep_picture(&os::image::decode(&b, 0).ok()?, Some(&b), shot(sequence)),
             });
             if let Some(c) = c {
                 link.send(Msg::Copied(c));

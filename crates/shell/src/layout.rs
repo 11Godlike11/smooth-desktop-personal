@@ -242,6 +242,40 @@ pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect 
     let off = from.far().max(st.cfg.bar.distance + bar::PILL_H - 3.0) + gap;
     within(ctx, edge.place(screen, Seat { at: from.middle() - len / 2.0, len, off, deep }))
 }
+/// A zero-width source is the caret (or the pointer). A dragged sheet keeps
+/// its actual rectangle until dismissed, even while the user filters the list.
+pub fn clipboard(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
+    let edge = st.cfg.bar.edge;
+    let space = edge.turn((ctx.w, ctx.h));
+    let off = strip(st).min((space.1 - MARGIN * 2.0 - 1.0).max(0.0));
+    let desk = edge.place((ctx.w, ctx.h), Seat { at: 0.0, len: space.0, off, deep: space.1 - off }).inset(MARGIN, MARGIN);
+    let (w, h) = (size.0.min(desk.w.max(1.0)), size.1.min(desk.h.max(1.0)));
+    let (x, y) = if from.w > 0.0 {
+        (from.x, from.y)
+    } else if st.cfg.general.clips_at == smooth_core::config::ClipsAt::Middle {
+        (desk.cx() - w * 0.5, desk.cy() - h * 0.5)
+    } else {
+        let gap = if from.h > 0.0 { 8.0 } else { 14.0 };
+        let below = from.bottom() + gap;
+        let above = from.y - gap - h;
+        let (left, right) = (from.x - gap - w, from.x + gap);
+        let x = if st.rtl { from.x - w } else { from.x };
+        if below + h <= desk.bottom() {
+            (x, below)
+        } else if above >= desk.y {
+            (x, above)
+        } else if left >= desk.x || right + w <= desk.right() {
+            let go_left = left >= desk.x && (st.rtl || right + w > desk.right());
+            (if go_left { left } else { right }, from.cy() - h * 0.5)
+        } else if desk.bottom() - below >= from.y - desk.y - gap {
+            (x, below)
+        } else {
+            (x, above)
+        }
+    };
+    rect(x.round().clamp(desk.x, (desk.right() - w).max(desk.x)), y.round().clamp(desk.y, (desk.bottom() - h).max(desk.y)), w, h)
+}
+
 /// A menu at a point: beside the pointer, where one reads on, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
@@ -383,6 +417,38 @@ mod tests {
             for c in [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight] {
                 let r = corner(&st, ctx, c, (360.0, 90.0));
                 assert!(on_screen(ctx, r) && edge.seat((ctx.w, ctx.h), r).off >= strip(&st) + MARGIN, "{edge:?} {c:?} {r:?}");
+            }
+        }
+    }
+    #[test]
+    fn clipboard_tracks_caret_avoids_the_bar_and_can_be_dragged() {
+        use smooth_core::config::ClipsAt;
+        use crate::overlay::{grows_from, sheet_panel, stays_open};
+        let (ctx, mut st) = screen(1366.0, 768.0);
+        let size = crate::views::clips::size(&st, ctx);
+        let caret = rect(240.0, 80.0, 0.0, 20.0);
+        let upper = clipboard(&st, ctx, caret, size);
+        assert_eq!((upper.x, upper.y), (240.0, 108.0));
+        let lower = clipboard(&st, ctx, rect(1240.0, 675.0, 0.0, 22.0), size);
+        assert!(lower.bottom() < 675.0 && on_screen(ctx, lower));
+        let side = clipboard(&st, ctx, rect(645.0, 330.0, 0.0, 19.0), size);
+        assert!(side.x > 645.0 && on_screen(ctx, side));
+        for edge in Edge::ALL.iter().copied() {
+            st.cfg.bar.edge = edge;
+            for mode in [ClipsAt::Caret, ClipsAt::Pointer, ClipsAt::Middle] {
+                st.cfg.general.clips_at = mode;
+                assert!(sheet_panel(&st, &What::Clips) && !stays_open(&What::Clips));
+                assert_eq!(grows_from(&st, &What::Clips), None);
+                for (w, h) in [(800.0, 600.0), (1920.0, 1080.0), (480.0, 320.0)] {
+                    let ctx = Ctx { w, h, ..ctx };
+                    let size = crate::views::clips::size(&st, ctx);
+                    for p in [caret, rect(w, h, 0.0, 0.0), rect(-40.0, -10.0, 500.0, 400.0), rect(w, h, 500.0, 400.0)] {
+                        let r = clipboard(&st, ctx, p, size);
+                        assert!(on_screen(ctx, r), "{edge:?} {mode:?} {r:?}");
+                        assert!(edge.seat((w, h), r).off >= strip(&st));
+                        assert_eq!(clipboard(&st, ctx, r, size), r, "drag is stable");
+                    }
+                }
             }
         }
     }

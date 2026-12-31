@@ -69,6 +69,8 @@ pub enum Grab {
     Beside,
     /// The settings, taken where there is nothing to click: where the pointer was, and how far from the middle they were.
     Sheet((f32, f32), (f32, f32)),
+    /// Offset of the pointer inside the clipboard's drag handle.
+    Clipboard(f32, f32),
 }
 
 /// Where something from another program can go when it rests on something of the bar.
@@ -295,6 +297,11 @@ impl App {
             Grab::Island(i, grip, _) => self.drag_island(n, *i, at, *grip),
             Grab::Window | Grab::Beside => {}
             Grab::Tray => self.drag_tray(),
+            Grab::Clipboard(dx, dy) => {
+                if let Some(panel) = self.shown.panel.as_mut().filter(|p| p.what == What::Clips && p.monitor == self.screens[n].m.id) {
+                    panel.from = self.screens[n].move_clipboard(&self.st, self.motion, x - dx, y - dy);
+                }
+            }
             Grab::Sheet(from, was) => {
                 let by = (was.0 + x - from.0, was.1 + y - from.1);
                 self.st.settings_at = self.screens[n].move_settings(&self.st, self.motion, by);
@@ -699,6 +706,13 @@ impl App {
             return self.scroll_to(n, slot, y - d);
         }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
+            if slot == Slot::Sheet && button == Button::Left {
+                if let Some(s) = self.screens[n].surface(slot).filter(|s| s.what == What::Clips && y - s.rect.y <= crate::views::clips::GRIP) {
+                    self.grab = Grab::Clipboard(x - s.rect.x, y - s.rect.y);
+                    win::capture(Some(h));
+                    return;
+                }
+            }
             if slot == Slot::Sheet && button == Button::Left && matches!(self.screens[n].surface(Slot::Sheet).map(|s| &s.what), Some(What::Settings(_))) {
                 self.resume_tray_input(h);
                 self.set_field(None);
@@ -909,7 +923,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Tray => self.drop_tray(true),
-            Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
+            Grab::Text(..) | Grab::Sheet(..) | Grab::Clipboard(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
         }
     }
 
@@ -1906,6 +1920,14 @@ impl App {
             Key::Find => toggle(self, What::Find, false),
             Key::Files => self.act(Act::Url(util::explorer()), self.keyboard()),
             Key::Tasks => self.act(Act::Url(util::system("taskmgr.exe")), self.keyboard()),
+            Key::Snip => self.capture_area(),
+            Key::Clips if crate::overlay::detached_clips(&self.st, &What::Clips) => {
+                if self.panel() == Some(&What::Clips) {
+                    self.close(true);
+                } else {
+                    self.open(What::Clips, Some(self.here()), None);
+                }
+            }
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),

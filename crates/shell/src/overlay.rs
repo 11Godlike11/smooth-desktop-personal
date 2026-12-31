@@ -105,13 +105,22 @@ fn style_band(b: &Glass, style: &GlassStyle, st: &State) -> Result<()> {
     }
 }
 
+pub fn detached_clips(st: &State, w: &What) -> bool {
+    *w == What::Clips && st.cfg.general.clips_at != smooth_core::config::ClipsAt::Pill
+}
+
+/// Keep the bar hidden when Win+V opens over a fullscreen window.
+pub fn sheet_panel(st: &State, w: &What) -> bool {
+    in_the_middle(w) || detached_clips(st, w)
+}
+
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
     panel_owner(w).filter(|_| !floats(st, w))
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
-    if *w == What::Start {
+    if *w == What::Start || detached_clips(st, w) {
         // Even a large Start menu must leave the running apps in their original slots.
         // It grows out of the logo with unfold(), outside the bar's layout.
         return true;
@@ -149,6 +158,7 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
     let s = views::size(st, sh, ctx, &p.what);
     match &p.what {
         What::Settings(_) => layout::aside(ctx, s, st.settings_at).0,
+        What::Clips if detached_clips(st, &p.what) => layout::clipboard(st, ctx, p.from, s),
         What::Find => layout::upper(ctx, s),
         What::Switcher if !st.overview && st.cfg.switcher.place == SwitcherAt::Bar => {
             let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
@@ -713,7 +723,7 @@ impl Overlay {
         let to_logo = panel.as_ref().is_some_and(|p| p.what == What::Start && st.start_at() == StartAt::Capsule);
         let was_logo = std::mem::replace(&mut self.fold_to_start, to_logo);
         let source = |w: &What, bar: &[(Island, Surface)], logo: bool| {
-            let eligible = if *w == What::Start { logo } else { edge.upright() };
+            let eligible = if *w == What::Start { logo } else { edge.upright() && !detached_clips(st, w) };
             let i = panel_owner(w).filter(|i| eligible && side.shows(*i))?;
             let r = bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)?;
             Some(Shape { rect: px(r, scale), radius: views::radius(st, &What::Island(i), (r.w, r.h)) * scale })
@@ -821,7 +831,7 @@ impl Overlay {
 
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating =
-            |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet).map(|p| Panel { from: layout::anchored(&p.what, p.from, &places), ..p });
+            |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && sheet_panel(st, &p.what) == sheet).map(|p| Panel { from: layout::anchored(&p.what, p.from, &places), ..p });
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
         let at_bar = !st.overview && st.cfg.switcher.place == SwitcherAt::Bar && panel.as_ref().is_some_and(|p| p.what == What::Switcher);
         let rect_of = |p: &Panel| place_of(st, &sh, cx.ctx, p, apps);
@@ -987,6 +997,18 @@ impl Overlay {
             self.mask(st);
         }
         by
+    }
+
+    /// Direct manipulation must not trail the pointer or change the paste target.
+    pub fn move_clipboard(&mut self, st: &State, motion: Motion, x: f32, y: f32) -> Rect {
+        let Some(s) = self.sheet.as_mut().filter(|s| s.what == What::Clips) else { return Rect::default() };
+        let r = layout::clipboard(st, self.ctx, rect(x, y, s.rect.w, s.rect.h), (s.rect.w, s.rect.h));
+        if r != s.rect {
+            let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+            let _ = s.update(&cx, &What::Clips, r, 0, None);
+            self.mask(st);
+        }
+        r
     }
 
     /// The corner of this screen that a notification shows in now, if it has a card.
@@ -1765,6 +1787,7 @@ mod tests {
     fn floating_panels_leave_their_islands_in_place() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
+        st.cfg.general.clips_at = smooth_core::config::ClipsAt::Pill;
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
             for what in [What::Home, What::Player, What::Clips, What::Code, What::Shot, What::Update] {

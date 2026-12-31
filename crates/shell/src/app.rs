@@ -3,7 +3,7 @@
 use crate::ask::Audience;
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
-use crate::overlay::{floats, in_the_middle, stays_open, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::overlay::{floats, sheet_panel, stays_open, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::ui::g;
@@ -71,6 +71,7 @@ pub enum Tick {
     /// Is anything covering a screen?
     Look,
     Cover,
+    Snip,
     /// The room for windows has changed.
     Rooms,
     /// The pointer has rested on the preview of a window.
@@ -1045,6 +1046,11 @@ impl App {
                 self.after(Tick::Look, self.pause());
             }
             Tick::Cover => taskbar::cover_again(),
+            Tick::Snip => {
+                if !self.run.hands_off && !self.run.trial && !self.game && self.panel().is_none() && self.shown.menu.is_none() {
+                    crate::snip::start(self);
+                }
+            }
             Tick::Tip => self.show_tip(),
             Tick::Peek => self.peek_now(),
             Tick::Line => self.dirty |= topic::MEDIA,
@@ -2392,11 +2398,14 @@ impl App {
         keys::TASKS.store(on && tools.take_tasks(), Relaxed);
         keys::FIND.store(on && g.find_key, Relaxed);
         keys::CLIPS.store(on && clips, Relaxed);
+        let snip = on && !self.run.hands_off;
+        keys::SNIP.store(snip && g.snip_key, Relaxed);
+        keys::PRINT_SCREEN.store(snip && g.print_screen, Relaxed);
         keys::SEARCH.store(on && g.search_key, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
-        if overview || win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks || g.find_key || tools.take_files() || tools.take_tasks()) {
+        if overview || win_only || alt_tab || snip && (g.snip_key || g.print_screen) || on && (g.win_key || g.media_keys || clips || locks || g.find_key || tools.take_files() || tools.take_tasks()) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -2708,7 +2717,7 @@ impl App {
             // As the taskbar of Windows does, until somebody has looked.
             let called = away && !full && self.st.cfg.bar.on_alert && self.st.alerts(id) && !self.quiet();
             let s = &self.screens[n];
-            let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
+            let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| sheet_panel(&self.st, &p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
             // A screenshot preview can float above the pill while the other islands stay hidden.
@@ -2827,12 +2836,39 @@ impl App {
             self.after(Tick::Cover, 300);
         }
     }
+    /// Let menus finish closing before the desktop is frozen. A repeated request coalesces.
+    pub fn capture_area(&mut self) {
+        if self.run.hands_off || self.run.trial || self.game {
+            return;
+        }
+        let open = self.shown.panel.is_some() || self.shown.menu.is_some() || self.shown.tip.is_some();
+        self.close(true);
+        self.later(Tick::Snip, if open { 350 } else { 0 });
+    }
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
-        if matches!(self.grab, crate::input::Grab::Start { .. }) {
+        if matches!(self.grab, crate::input::Grab::Start { .. } | crate::input::Grab::Clipboard(..)) {
             win::capture(None);
             self.let_go();
         }
+        // Snapshot the input position before Smooth takes keyboard focus. A second
+        // Win+V closes the panel even when the pointer is on a different screen.
+        let (monitor, from) = if crate::overlay::detached_clips(&self.st, &what) {
+            let (x, y, bottom) = if self.st.cfg.general.clips_at == smooth_core::config::ClipsAt::Caret && self.panel().is_none() {
+                wins::caret_anchor()
+            } else {
+                let (x, y) = self.pointer();
+                (x, y, y)
+            };
+            if let Some(s) = self.screen(util::monitor_at(x, y)).or_else(|| self.screen(self.here())) {
+                let (left, top) = s.desktop_point(x, y);
+                (Some(s.m.id), Some(rect(left, top, 0.0, (bottom - y) as f32 / s.scale)))
+            } else {
+                (monitor, None)
+            }
+        } else {
+            (monitor, from)
+        };
         self.win_start = None;
         self.st.start_from_logo = what == What::Start && from.is_some();
         if what != What::Switcher && self.panel() == Some(&What::Switcher) {
@@ -3030,7 +3066,7 @@ impl App {
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
         self.end_peek();
-        if matches!(self.grab, crate::input::Grab::Start { .. }) {
+        if matches!(self.grab, crate::input::Grab::Start { .. } | crate::input::Grab::Clipboard(..)) {
             win::capture(None);
             self.let_go();
         }
@@ -3800,7 +3836,7 @@ impl App {
         let g = |c: &Config| {
             let g = &c.general;
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
-            let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key, g.find_key, g.touchpad_gestures);
+            let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key, g.find_key, g.touchpad_gestures, g.snip_key, g.print_screen);
             (hides, g.replace_taskbar, keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
         };
         if g(&was) != g(&now) || was.tools != now.tools {

@@ -15,6 +15,7 @@ mod parts;
 mod pick;
 mod render;
 mod search;
+mod snip;
 mod start;
 mod state;
 mod surface;

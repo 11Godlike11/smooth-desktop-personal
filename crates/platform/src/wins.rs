@@ -246,6 +246,47 @@ pub fn monitor_of(h: isize) -> isize {
 pub fn foreground() -> isize {
     unsafe { id(GetForegroundWindow()) }
 }
+/// Snapshot before opening a panel takes focus. Physical desktop pixels (x, top, bottom).
+/// Apps without a visible system caret get the pointer, represented by a zero-height line.
+pub fn caret_anchor() -> (i32, i32, i32) {
+    foreground_caret().unwrap_or_else(|| {
+        let (x, y) = crate::util::cursor();
+        (x, y, y)
+    })
+}
+
+fn caret_in_client(r: RECT, client: RECT) -> bool {
+    r.left >= 0 && r.left < client.right && r.top >= 0 && r.top < r.bottom && r.bottom <= client.bottom
+}
+
+fn foreground_caret() -> Option<(i32, i32, i32)> {
+    unsafe {
+        let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        GetGUIThreadInfo(0, &mut info).ok()?;
+        let (h, r) = (info.hwndCaret, info.rcCaret);
+        if h.is_invalid() || info.hwndFocus.is_invalid() || info.hwndActive.is_invalid() || !IsWindowVisible(h).as_bool() {
+            return None;
+        }
+        // rcCaret is in the owner's logical client coordinates, even in a per-monitor-aware shell.
+        // Map in that context, restoring ours before any return or monitor lookup.
+        let mut client = RECT::default();
+        let mut top = POINT { x: r.left, y: r.top };
+        let mut bottom = POINT { x: r.left, y: r.bottom };
+        let previous = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(h));
+        if previous.0.is_null() {
+            return None;
+        }
+        let mapped = GetClientRect(h, &mut client).is_ok() && caret_in_client(r, client) && ClientToScreen(h, &mut top).as_bool() && ClientToScreen(h, &mut bottom).as_bool();
+        SetThreadDpiAwarenessContext(previous);
+        if !mapped || !LogicalToPhysicalPointForPerMonitorDPI(Some(h), &mut top).as_bool() || !LogicalToPhysicalPointForPerMonitorDPI(Some(h), &mut bottom).as_bool() {
+            return None;
+        }
+        if top.y >= bottom.y || MonitorFromPoint(top, MONITOR_DEFAULTTONULL).is_invalid() || GetForegroundWindow() != info.hwndActive {
+            return None;
+        }
+        Some((top.x, top.y, bottom.y))
+    }
+}
 /// Does the program in front show a menu? `known` are the windows on the taskbar, which are none.
 pub fn menu_of(process: u32, known: impl Fn(isize) -> bool) -> bool {
     let h = foreground();
@@ -1032,6 +1073,15 @@ pub fn says(exe: &str, what: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caret_anchor_rejects_hidden_or_empty_lines() {
+        let client = RECT { left: 0, top: 0, right: 800, bottom: 600 };
+        let within = |x, y, bottom| caret_in_client(RECT { left: x, top: y, right: x, bottom }, client);
+        assert!(within(0, 0, 16) && within(799, 580, 600));
+        assert!(!within(0, 0, 0) && !within(1, 24, 23));
+        assert!(!within(-1, 3, 23) && !within(800, 3, 23) && !within(1, -5, 12) && !within(1, 590, 610));
+    }
 
     #[test]
     fn a_banner_is_wider_than_the_notification_centre() {

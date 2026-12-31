@@ -13,6 +13,11 @@ def main():
         "tray-light": ["tray-bar", "light", "scale=1.25", "screen=1366x768"],
         "tray-floating": ["tray-bar", "screen=1366x768", 'set=bar.backing="off"'],
         "tray-popup": ["bar-personal", "light", "screen=1366x768", "open=tray-arrow"],
+        "clipboard-floating": ["bar-personal", "light", "screen=1366x768", "open=clips"],
+        "clipboard-middle": ["clips", 'set=general.clips_at="middle"'],
+        "clipboard-photos": ["clips-pictures", "light", "scale=1.25"],
+        "capture-strip": ["snip", "light", "scale=1.5"],
+        "shortcuts": ["settings-keys", "light", "screen=1366x768", "scroll=230"],
         "logo-picker": ["settings-search", "light"],
         "ime-tip": ["bar-personal", "light", "scale=1.5", "screen=1366x768", "open=tip-ime"],
     }

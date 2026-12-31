@@ -30,6 +30,8 @@ pub enum Key {
     TaskView,
     /// Win+V: what was copied.
     Clips,
+    /// Win+Shift+S or bare Print Screen opens the built-in region selector.
+    Snip,
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
     Sound,
     /// Alt+Tab pressed; true goes backwards.
@@ -61,6 +63,8 @@ pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static SAME_APP: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
+pub static SNIP: AtomicBool = AtomicBool::new(false);
+pub static PRINT_SCREEN: AtomicBool = AtomicBool::new(false);
 pub static SEARCH: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
 pub static FILES: AtomicBool = AtomicBool::new(false);
@@ -75,11 +79,11 @@ pub static LOCKS: AtomicBool = AtomicBool::new(false);
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
-static SNIP: AtomicU64 = AtomicU64::new(0);
+static LAST_SYSTEM_SNIP: AtomicU64 = AtomicU64::new(0);
 
-/// Seconds since keys for a screenshot were pressed: Print Screen or Win+Shift+S.
+/// Seconds since a screenshot shortcut went to Windows. Internal captures use the clipboard sequence instead.
 pub fn since_snip() -> Option<u64> {
-    let t = SNIP.load(Relaxed);
+    let t = LAST_SYSTEM_SNIP.load(Relaxed);
     (t != 0).then(|| unsafe { GetTickCount64() }.saturating_sub(t) / 1000)
 }
 
@@ -154,6 +158,8 @@ struct On {
     alt_tab: bool,
     volume: bool,
     clips: bool,
+    snip: bool,
+    print_screen: bool,
     search: bool,
     notes: bool,
     files: bool,
@@ -308,6 +314,19 @@ impl Machine {
         }
         // Together with another key they can be the shortcut of a program, and Windows takes them for the volume if nobody does.
         let plain = !self.win && !self.alt && !self.shift && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize];
+        // Keep repeats with the original press, even when Win/Shift is let go first
+        // or the capture window causes the active settings to change.
+        if matches!(v, VK_S | VK_SNAPSHOT) && down && was && self.eaten[vk as usize] {
+            return Verdict { swallow: true, ..Verdict::default() };
+        }
+        if v == VK_SNAPSHOT {
+            if down && !was && on.print_screen && !on.win_only && !on.locked && plain && !self.down[VK_CONTROL.0 as usize] {
+                return Verdict { swallow: true, mask: false, key: Some(Key::Snip) };
+            }
+            // Alt+Print Screen, Win+Print Screen and other modified shortcuts are native.
+            self.used |= self.win && down;
+            return out;
+        }
         if on.volume && plain {
             let k = match v {
                 VK_VOLUME_UP => Some(Key::VolumeUp),
@@ -375,13 +394,13 @@ impl Machine {
                     0x09 if on.task_view && !self.shift => Some(Key::TaskView),
                     0x45 if on.files && !self.shift => Some(Key::Files),
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
+                    0x53 if self.shift && on.snip && !on.win_only && !on.locked && down && !was && !self.down[VK_CONTROL.0 as usize] => Some(Key::Snip),
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
                     0x42 if !self.shift => Some(Key::Tray),
                     0x58 if !self.shift => Some(Key::System),
                     0x4E if on.notes && !self.shift => Some(Key::Notifications),
-                    // Win+Shift+S is a screenshot and stays with Windows.
                     0x53 | 0x51 if on.search && !self.shift => Some(Key::Search),
                     _ => None,
                 };
@@ -404,6 +423,11 @@ impl Machine {
         }
         out
     }
+}
+
+/// A canceled internal selection must not turn the next copied image into a screenshot.
+fn system_snip(v: VIRTUAL_KEY, down: bool, held: Held, verdict: &Verdict) -> bool {
+    verdict.key == Some(Key::Native(VK_S.0, true)) || !verdict.swallow && (v == VK_SNAPSHOT || down && v == VK_S && held.win && held.shift)
 }
 
 /// Whether Windows may type differently after this key. `h` is from before it. Nobody has to be right here: whoever is told
@@ -556,6 +580,8 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     alt_tab: ALT_TAB.load(Relaxed),
                     volume: VOLUME.load(Relaxed),
                     clips: CLIPS.load(Relaxed),
+                    snip: SNIP.load(Relaxed),
+                    print_screen: PRINT_SCREEN.load(Relaxed),
                     search: SEARCH.load(Relaxed),
                     notes: NOTES.load(Relaxed),
                     files: FILES.load(Relaxed),
@@ -571,9 +597,6 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                 let vk = k.vkCode as u16;
                 let v = VIRTUAL_KEY(vk);
-                if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
-                    SNIP.store(GetTickCount64(), Relaxed);
-                }
                 if matches!(v, VK_CAPITAL | VK_NUMLOCK) && LOCKS.load(Relaxed) {
                     // Asked when it is let go as well: only a thread that asks is told how the key stands the next time.
                     let was = GetKeyState(v.0 as i32) & 1 != 0;
@@ -583,6 +606,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     }
                 }
                 let h = Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) };
+                // Some modifiers may predate our hook, e.g. when leaving game mode.
+                on.snip &= !h.ctrl && !h.alt;
+                on.print_screen &= !h.win && !h.ctrl && !h.alt && !h.shift;
                 let language = LANGUAGE.load(Relaxed);
                 if language > 0 && may_change_language(vk, down, h, language > 1) {
                     STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Language)));
@@ -601,12 +627,13 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     let other_mod = h.ctrl || h.alt || h.shift || m.alt || m.shift || m.down[VK_LCONTROL.0 as usize] || m.down[VK_RCONTROL.0 as usize];
                     should_probe_deaf(vk, down, m.win, other_mod, &on, REFUSED.load(Relaxed))
                 });
-                on.locked = (v == VK_TAB && on.alt_tab || on.above_tab) && down && !on.switching && crate::wins::front_is_locked();
+                let capture = v == VK_SNAPSHOT && on.print_screen || v == VK_S && on.snip && h.win && h.shift;
+                on.locked = down && (capture || !on.switching && (v == VK_TAB && on.alt_tab || on.above_tab)) && crate::wins::front_is_locked();
                 // Tried out before it matters: once Windows has seen Win it is too late.
                 on.deaf = probe && !mask_key();
                 let v = STATE.with_borrow_mut(|(m, _)| m.step(vk, down, &on, k.time, injected));
-                if v.key == Some(Key::Native(VK_S.0, true)) {
-                    SNIP.store(GetTickCount64(), Relaxed);
+                if system_snip(VIRTUAL_KEY(vk), down, h, &v) {
+                    LAST_SYSTEM_SNIP.store(GetTickCount64(), Relaxed);
                 }
                 // First of all: what the shell does with the key may bring a program to the front that runs as administrator,
                 // and with that in front Windows takes no keys from us.
@@ -689,6 +716,8 @@ mod tests {
         alt_tab: true,
         volume: true,
         clips: true,
+        snip: false,
+        print_screen: false,
         search: true,
         notes: true,
         files: false,
@@ -873,6 +902,65 @@ mod tests {
         for keys in [&[(LWIN, true), (0x45, true), (0x45, false), (LWIN, false)][..], &[(LWIN, true), (VK_LSHIFT.0, true), (0x53, true), (0x53, false), (VK_LSHIFT.0, false), (LWIN, false)]] {
             assert!(run(&mut Machine::default(), &ALL, keys).iter().all(|v| *v == Verdict::default()));
         }
+    }
+    #[test]
+    fn snip_is_independent_of_start_and_search_and_only_fires_once() {
+        let s = VK_S.0;
+        let snip = On { snip: true, ..ALL };
+        let held = Held { win: true, alt: false, shift: true, ctrl: false };
+        for on in [&snip, &On { win: false, their_start: true, search: false, ..snip }, &On { deaf: true, ..snip }] {
+            for (win, shift) in [(LWIN, VK_RSHIFT.0), (VK_RWIN.0, VK_LSHIFT.0)] {
+                for (a, b) in [(win, shift), (shift, win)] {
+                    let keys = [(a, true), (b, true), (s, true), (s, true), (a, false), (s, true), (b, false), (s, true), (s, false)];
+                    let mut m = Machine::default();
+                    let v = run(&mut m, on, &keys);
+                    assert_eq!(v.iter().filter_map(|v| v.key).collect::<Vec<_>>(), [Key::Snip]);
+                    assert!(v[2].mask && v[if a == win { 4 } else { 6 }].mask);
+                    assert!([2, 3, 5, 7, 8].iter().all(|&i| v[i].swallow && !system_snip(VK_S, keys[i].1, held, &v[i])));
+                    assert!(run(&mut m, on, &chord(&[s])).iter().all(|v| *v == Verdict::default()));
+                }
+            }
+        }
+        assert_eq!(run(&mut Machine::default(), &snip, &chord(&[LWIN, s]))[1].key, Some(Key::Search));
+        assert!(run(&mut Machine::default(), &snip, &chord(&[VK_SNAPSHOT.0])).iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn bare_print_screen_does_not_take_modified_print_screen_or_fire_on_release() {
+        let on = On { print_screen: true, ..ALL };
+        let key = VK_SNAPSHOT.0;
+        let mut m = Machine::default();
+        let v = run(&mut m, &on, &[(key, true), (key, true)]);
+        assert_eq!(v[0], Verdict { swallow: true, mask: false, key: Some(Key::Snip) });
+        assert_eq!(v[1], Verdict { swallow: true, ..Default::default() });
+        let held = Held { win: false, alt: false, shift: false, ctrl: false };
+        assert!(!system_snip(VK_SNAPSHOT, true, held, &v[0]));
+        for event in run(&mut m, &ALL, &[(key, true), (key, false)]) {
+            assert_eq!(event, Verdict { swallow: true, ..Default::default() });
+            assert!(!system_snip(VK_SNAPSHOT, false, held, &event));
+        }
+        for modifier in [LWIN, VK_RWIN.0, ALT, VK_RMENU.0, VK_CONTROL.0, VK_LCONTROL.0, VK_RCONTROL.0, VK_LSHIFT.0, VK_RSHIFT.0] {
+            assert!(run(&mut m, &on, &chord(&[modifier, key])).iter().all(|v| *v == Verdict::default()), "{modifier:#x}");
+        }
+        assert!(system_snip(VK_SNAPSHOT, true, held, &Verdict::default()));
+    }
+    #[test]
+    fn screenshot_shortcuts_leave_native_modes_and_extra_modifiers_alone() {
+        let capture = On { snip: true, print_screen: true, ..ALL };
+        let keys = [LWIN, VK_LSHIFT.0, VK_S.0];
+        let held = Held { win: true, alt: false, shift: true, ctrl: false };
+        for on in [&ALL, &On { win_only: true, win: false, ..capture }, &On { locked: true, ..capture }] {
+            let v = run(&mut Machine::default(), on, &chord(&keys));
+            assert!(v.iter().all(|v| *v == Verdict::default()));
+            assert!(system_snip(VK_S, true, held, &v[2]));
+            assert!(run(&mut Machine::default(), on, &chord(&[VK_SNAPSHOT.0])).iter().all(|v| *v == Verdict::default()));
+        }
+        for modifier in [ALT, VK_RMENU.0, VK_LCONTROL.0, VK_RCONTROL.0, VK_CONTROL.0] {
+            let combo = [modifier, LWIN, VK_LSHIFT.0, VK_S.0];
+            assert!(run(&mut Machine::default(), &capture, &chord(&combo)).iter().all(|v| *v == Verdict::default()));
+        }
+        let v = run(&mut Machine::default(), &On { deaf: true, ..ALL }, &chord(&keys));
+        assert_eq!(v[2].key, Some(Key::Native(VK_S.0, true)));
+        assert!(system_snip(VK_S, true, held, &v[2]));
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {

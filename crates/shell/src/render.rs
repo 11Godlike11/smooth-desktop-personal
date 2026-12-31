@@ -73,6 +73,12 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         gfx.shared.set_family(&st.cfg.look.font);
         let name = args.first().map_or("bar", |s| s.as_str());
+        if name == "snip" {
+            let (w, h) = ((368.0 * scale).round() as u32, (76.0 * scale).round() as u32);
+            let bgra = gfx.offscreen(w, h, scale, |p| crate::snip::draw(p, &st.pal, 0))?;
+            os::image::save_png(std::path::Path::new(args.get(1).map_or("out.png", String::as_str)), &Pixels { w, h, bgra })?;
+            return Ok(());
+        }
         if name == "menu-fonts" {
             st.fonts = gfx.shared.families();
         }
@@ -888,6 +894,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
 }
 /// Where that would be opened from: its island, or one of the apps.
 fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
+    if overlay::detached_clips(st, w) {
+        return rect((ctx.w * 0.37).round(), (ctx.h * 0.25).round(), 0.0, 20.0);
+    }
     let owner = overlay::panel_owner(w).unwrap_or(Island::Apps);
     let r = layout::islands(st, sh, &mut ctx, None).into_iter().find(|i| i.0 == owner).map_or(Rect::default(), |i| i.1);
     if owner != Island::Apps {

@@ -671,6 +671,8 @@ impl App {
                     util::run(&own.unwrap_or_else(|| util::system(r"WindowsPowerShell\v1.0\powershell.exe")), "", admin);
                 });
             }
+            Act::Url(u) if u == "ms-screenclip:" && (self.st.cfg.general.snip_key || self.st.cfg.general.print_screen)
+                && !self.run.trial && !self.game && !self.run.hands_off => self.capture_area(),
             Act::Url(u) => {
                 self.expect();
                 self.close(false);
