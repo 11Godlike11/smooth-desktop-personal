@@ -527,7 +527,7 @@ pub struct Bar {
     pub screens: BTreeMap<String, OnScreen>,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
-    /// Open panels beside the bar without moving its islands.
+    /// Retained in saved settings so older versions also keep the bar in place.
     pub floating_panels: bool,
     pub hide: Hide,
     /// The edge lights up under the pointer that calls the bar.
@@ -813,6 +813,8 @@ impl Bar {
         }
     }
     fn repair(&mut self) {
+        // Older profiles defaulted to replacing the button with its panel.
+        self.floating_panels = true;
         let mut seen = std::collections::HashSet::new();
         // Who puts an island at one end by hand need not take it out of the middle.
         for z in [Zone::Left, Zone::Right, Zone::Middle] {
@@ -906,11 +908,6 @@ impl Bar {
     pub const GROWTH_MAX: f32 = 1.8;
     pub const RECENT_MAX: u8 = 5;
 
-    /// Whether panels open beside the bar and leave the islands where they are. Next to an upright one they always do: most
-    /// are so high that hardly an island would keep its place.
-    pub fn floats(&self) -> bool {
-        self.floating_panels || self.edge.upright()
-    }
     /// How far an icon really grows: big ones have less room before they lie on their neighbours.
     pub fn grows(&self) -> f32 {
         self.growth.min(47.0 / self.icon_size)
@@ -1256,7 +1253,7 @@ impl Default for Bar {
             all_screens: true,
             screens: BTreeMap::new(),
             apps_on: AppsOn::Everywhere,
-            floating_panels: false,
+            floating_panels: true,
             hide: Hide::Never,
             edge_glow: true,
             line: false,
@@ -1929,6 +1926,16 @@ mod tests {
     }
 
     #[test]
+    fn old_panel_settings_keep_the_layout_and_open_beside_the_bar() {
+        assert!(Config::default().bar.floating_panels);
+        for flag in ["", "floating_panels = false", "floating_panels = true"] {
+            let c = Config::parse(&format!("[bar]\nall_screens = false\nlocked = true\n{flag}"));
+            assert!(c.bar.floating_panels && c.bar.locked && !c.bar.all_screens);
+            assert_eq!(toml::Table::try_from(&c).unwrap()["bar"]["floating_panels"].as_bool(), Some(true));
+        }
+    }
+
+    #[test]
     fn round_trip() {
         let mut c = Config::default();
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
@@ -1936,8 +1943,6 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         c.bar.always_show.push("chat".into());
         c.bar.profiles.insert("a".into(), Profile { name: "Work".into(), command: "\"C:\\b.exe\" --profile=2".into(), ..Default::default() });
-        assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
-        c.bar.floating_panels = true;
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);

@@ -668,6 +668,43 @@ pub mod tests {
             out
         }
     }
+    #[test]
+    fn panel_reveal_retains_content_until_clipped_and_reverses_in_place() {
+        use smooth_compose::{Glass, Shape};
+        use smooth_motion::Motion;
+        use std::time::{Duration, Instant};
+        let easel = Easel::new();
+        for upright in [false, true] {
+            let glass = Glass::new_panel(&easel.gfx, (1280.0, 800.0), upright).unwrap();
+            let page = easel.gfx.compositor.CreateContainerVisual().unwrap();
+            glass.content.Children().unwrap().InsertAtTop(&page).unwrap();
+            let shape = Shape { rect: rect(122.0, 84.0, 384.0, 462.0), radius: 20.0 };
+            glass.move_to(shape, None).unwrap();
+            let origin = Some((200.0, 546.0));
+            let m = Motion::default();
+            glass.reveal(origin, m.reveal(true, false)).unwrap();
+            let start = Instant::now();
+            glass.reveal(None, m.reveal(false, false)).unwrap();
+            assert!(glass.leaving() && !glass.visible() && glass.root.IsVisible().unwrap());
+            assert!(glass.tick(start + Duration::from_millis(100)).unwrap().is_some());
+            assert!(page.Parent().is_ok());
+            assert_eq!(page.Opacity().unwrap(), 1.0);
+            assert_eq!(glass.root.Opacity().unwrap(), 1.0);
+            glass.reveal(origin, m.reveal(true, false)).unwrap();
+            assert!(glass.tick(start + Duration::from_secs(1)).unwrap().is_none());
+            assert!(glass.visible() && !glass.leaving() && glass.root.IsVisible().unwrap());
+            assert_eq!(glass.target().rect, shape.rect);
+            glass.reveal(None, m.reveal(false, false)).unwrap();
+            glass.tick(Instant::now() + Duration::from_secs(1)).unwrap();
+            assert!(!glass.root.IsVisible().unwrap());
+            let m = Motion { reduced: true, ..m };
+            glass.reveal(origin, m.reveal(true, false)).unwrap();
+            assert!(glass.root.IsVisible().unwrap());
+            glass.reveal(None, m.reveal(false, false)).unwrap();
+            assert!(!glass.leaving() && !glass.root.IsVisible().unwrap());
+        }
+    }
+
     pub fn state() -> State {
         State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
     }

@@ -157,13 +157,22 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.feeds.meter_recharge_url = "http://127.0.0.1:18765/".into();
             return Some(vec![]);
         }
-        "bar-personal" | "bar-personal-moved" => {
+        "bar-personal" | "bar-personal-moved" | "bar-panels" => {
             st.cfg.bar.left.clear();
             st.cfg.bar.order = vec![Island::Apps, Island::Desktops, Island::Pill, Island::Status];
             st.cfg.bar.right.clear();
             st.cfg.bar.place_start(st.cfg.bar.start_on_left);
             if name == "bar-personal-moved" {
                 st.cfg.bar.move_to(Island::Start, Zone::Right, None);
+            }
+            if name == "bar-panels" {
+                // Closed and open pictures need exactly the same buttons. Populate the
+                // tray here, then open widget-tray without loading its icons again.
+                quiet(st);
+                st.cfg.status.calendar = true;
+                st.cfg.general.china_calendar = smooth_core::config::ChinaCalendar::On;
+                st.cfg.bar.move_to(Island::Cpu, Zone::Left, None);
+                pick(st, "tray-arrow")?;
             }
             st.keyboard.layouts[0] = smooth_core::keyboard::Layout { id: 0x0804, language: "zh".into(), region: "CN".into(), name: "中文(简体)".into(), short: "ZH".into() };
             st.keyboard.id = 0x0804;
@@ -940,6 +949,49 @@ fn start_logo_and_app_buttons_have_separate_hit_targets() {
     assert_eq!(app.drag.as_deref(), Some("editor"));
 }
 
+#[test]
+fn bar_panels_keep_each_button_in_place() {
+    use crate::ui::tests::{state, Easel};
+    let easel = Easel::new();
+    let sh = Gfx::fonts().unwrap();
+    let mut st = state();
+    st.cfg.bar.left = vec![Island::Cpu];
+    st.cfg.bar.order = vec![Island::Start, Island::Apps, Island::Pill];
+    st.cfg.bar.right = vec![Island::Tray, Island::Status];
+    st.cfg.status.calendar = true;
+    st.cfg.bar.tray_arrow = true;
+    st.cfg.bar.toggle_tray_pin("pinned");
+    for key in ["pinned", "background"] {
+        let mut icon = os::tray::Icon::default();
+        icon.pin_key = key.into();
+        icon.image = Some(Arc::new(Pixels { w: 1, h: 1, bgra: vec![255; 4] }));
+        st.tray.push(icon);
+    }
+    st.tasks = (0..8).map(|n| Task { id: n.to_string(), pinned: true, ..Default::default() }).collect();
+    for edge in Edge::ALL.iter().copied() {
+        st.cfg.bar.edge = edge;
+        let mut ctx = Ctx { apps: 0, monitor: 1, w: 1366.0, h: 900.0 };
+        let rest = overlay::arrange(&st, &sh, &mut ctx, None, None);
+        let count = ctx.apps;
+        for what in [What::Widget(Island::Tray), What::Calendar, What::Quick(Quick::Main), What::Widget(Island::Cpu), What::Home] {
+            // Use the hit area actually recorded by the button, not a synthetic click in the middle of the group.
+            let owner = overlay::panel_owner(&what).unwrap();
+            let r = rest.iter().find(|p| p.0 == owner).unwrap().1;
+            let out = easel.draw(&st, ctx, (r.w, r.h), |ui| views::draw(ui, &What::Island(owner)));
+            let button = out.spots.iter().find(|s| matches!(&s.act, Act::Toggle(w) if *w == what)).unwrap();
+            let mut panel = Panel { what, monitor: ctx.monitor, from: button.r.offset(r.x, r.y) };
+            let grown = overlay::grows_from(&st, &panel.what).map(|i| (i, views::size(&st, &sh, ctx, &panel.what)));
+            let shown = overlay::arrange(&st, &sh, &mut ctx, Some(&panel), grown);
+            assert_eq!(rest, shown, "{edge:?} {:?}", panel.what);
+            assert_eq!(count, ctx.apps);
+            let along = edge.turn(panel.from.center_point()).0;
+            panel.from = layout::anchored(&st, &panel.what, panel.from, &shown);
+            let seat = edge.seat((ctx.w, ctx.h), overlay::place_of(&st, &sh, ctx, &panel, None));
+            assert!(seat.off >= layout::strip(&st) && (seat.at..=seat.end()).contains(&along), "{edge:?} {panel:?} {seat:?}");
+        }
+    }
+}
+
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: (f32, f32), scale: f32, scroll: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: screen.0, h: screen.1 };
@@ -954,7 +1006,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
             });
             all = overlay::arrange(st, sh, &mut ctx, panel.as_ref(), grown);
             beside = panel.filter(|_| grown.is_none()).map(|mut p| {
-                p.from = layout::anchored(&p.what, p.from, &all);
+                p.from = layout::anchored(st, &p.what, p.from, &all);
                 (overlay::place_of(st, sh, ctx, &p, None), p.what)
             });
             let far = all.iter().map(|a| a.1).chain(beside.iter().map(|b| b.0)).map(|r| edge.seat(screen, r).far()).fold(90.0, f32::max);
@@ -987,7 +1039,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                     Edge::Top | Edge::Left => (0.0, 0.0),
                 };
                 let sunk = edge.inward(if whole { -layout::sink(st) } else { 0.0 });
-                let mut tip_from = None;
+                let mut button_from = None;
                 for (i, r) in &all {
                     let expanded = open.filter(|_| grown.is_some_and(|(owner, _)| owner == *i));
                     let (dx, dy) = if expanded.is_some() && !st.cfg.bar.separate_capsules { (0.0, 0.0) } else { sunk };
@@ -1005,14 +1057,19 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                         glass(p, st, r, radius);
                     }
                     let out = view(p, st, ctx, &what, r, 0.0);
-                    if let Some(What::Tip(text)) = open {
-                        if let Some(spot) = out.spots.iter().find(|s| s.tip.as_ref() == Some(text)) {
-                            tip_from = Some(spot.r.offset(r.x - cut.0, r.y - cut.1));
+                    if let Some(target) = open {
+                        let button = out.spots.iter().find(|s| match target {
+                            What::Tip(text) => s.tip.as_ref() == Some(text),
+                            _ => matches!(&s.act, Act::Toggle(w) if w == target),
+                        });
+                        if let Some(spot) = button {
+                            let from = spot.r.offset(r.x - cut.0, r.y - cut.1);
+                            button_from = Some(layout::anchored(st, target, from, &all));
                         }
                     }
                 }
                 if let Some((r, what)) = &beside {
-                    let at = tip_from.map_or(*r, |from| overlay::place_of(st, sh, ctx, &Panel { what: what.clone(), monitor: ctx.monitor, from }, None));
+                    let at = button_from.map_or(*r, |from| overlay::place_of(st, sh, ctx, &Panel { what: what.clone(), monitor: ctx.monitor, from }, None));
                     let r = at.offset(cut.0, cut.1);
                     let radius = views::radius(st, what, (r.w, r.h));
                     if matches!(what, What::Tip(_)) {

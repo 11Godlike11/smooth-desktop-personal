@@ -149,6 +149,13 @@ pub struct Motion {
     pub reduced: bool,
 }
 
+/// A single compositor timeline for both the panel and its contents.
+#[derive(Clone, Copy, Debug)]
+pub struct Reveal {
+    pub time: Duration,
+    pub curve: [f32; 4],
+}
+
 impl Motion {
     fn k(&self) -> f32 {
         match self.speed {
@@ -170,6 +177,26 @@ impl Motion {
         } else {
             Duration::from_secs_f32(ms / 1000.0 / self.k())
         }
+    }
+    /// Start gently, cover most of the distance in the middle and brake to a
+    /// standstill. Small panels have less ground to cover. No spring tail.
+    pub fn reveal(&self, opening: bool, small: bool) -> Reveal {
+        let ms = match (opening, small) {
+            (true, false) => 216.0,
+            (false, false) => 176.0,
+            (true, true) => 176.0,
+            (false, true) => 144.0,
+        };
+        let curve = match (opening, self.style) {
+            (true, Style::Springy) => [0.28, 0.04, 0.30, 1.0],
+            (true, Style::Calm) => [0.30, 0.0, 0.42, 1.0],
+            (false, _) => [0.38, 0.0, 0.56, 1.0],
+        };
+        Reveal { time: self.time(ms), curve }
+    }
+    /// Resizing an already-open panel should not bounce through the next row.
+    pub fn resize(&self) -> Option<Spring> {
+        self.spring(32.0, 1.0)
     }
     /// The pill growing into a panel, an island opening.
     pub fn panel(&self) -> Option<Spring> {
@@ -327,6 +354,37 @@ mod tests {
         a.go(mid, 20.0, Some(Spring::new(19.0, 1.0)));
         let (x2, v2) = a.at(mid);
         assert!((x - x2).abs() < 1e-3 && (v - v2).abs() < 1e-2 && v > 0.0);
+    }
+
+    #[test]
+    fn panel_reveal_accelerates_and_lands_without_a_tail() {
+        // Sample the same cubic Bezier that Windows receives, at equal times.
+        let sample = |[x1, y1, x2, y2]: [f32; 4], t| {
+            let cubic = |u: f32, a, b| 3.0 * u * (1.0 - u) * ((1.0 - u) * a + u * b) + u * u * u;
+            let (mut lo, mut hi) = (0.0, 1.0);
+            for _ in 0..20 {
+                let u = (lo + hi) / 2.0;
+                if cubic(u, x1, x2) < t { lo = u } else { hi = u }
+            }
+            cubic(hi, y1, y2)
+        };
+        for style in [Style::Springy, Style::Calm] {
+            for small in [true, false] {
+                let m = Motion { style, ..Motion::default() };
+                assert!(m.reveal(false, small).time < m.reveal(true, small).time);
+                assert!(m.reveal(true, small).time <= Duration::from_millis(220));
+                for opening in [true, false] {
+                    let Reveal { time, curve } = m.reveal(opening, small);
+                    let at = |t| sample(curve, t);
+                    assert!(at(0.1) < 0.12 && at(0.9) > 0.96);
+                    assert!(at(0.5) - at(0.3) > at(0.2));
+                    assert!((0..100).all(|i| at(i as f32 / 100.0) <= at((i + 1) as f32 / 100.0)));
+                    assert!(Motion { reduced: true, ..m }.reveal(opening, small).time.is_zero());
+                    assert!(Motion { speed: Speed::Snappy, ..m }.reveal(opening, small).time < time);
+                    assert!(Motion { speed: Speed::Relaxed, ..m }.reveal(opening, small).time > time);
+                }
+            }
+        }
     }
 
     #[test]

@@ -762,9 +762,7 @@ fn bar(l: &mut List) {
     l.toggle(tr("Same height for all islands"), tr("Keep extra space for notifications"), cfg.bar.same_height, |c| c.bar.same_height ^= true);
     l.toggle(tr("Lock the layout"), tr("Islands and apps stay where they are"), cfg.bar.locked, |c| c.bar.locked ^= true);
     l.button(tr("Reset the layout"), tr("The islands you see at the start come back to their places"), tr("Reset"), Act::Set(Rc::new(|c| c.bar.reset_layout())));
-    if !cfg.bar.edge.upright() {
-        l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
-    }
+    l.note(tr("Open panels without moving the icons on the bar"));
     l.pick(tr("Mouse wheel over the bar"), "", picks!(cfg.bar.scrolling, bar.scrolling; tr("Volume") => Scrolling::Volume, tr("Switch desktops") => Scrolling::Desktops));
 }
 

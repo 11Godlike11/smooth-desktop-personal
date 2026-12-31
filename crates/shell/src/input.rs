@@ -793,14 +793,21 @@ impl App {
     fn is_island(&self, n: usize, slot: Slot) -> bool {
         matches!(slot, Slot::Bar(_)) && matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(_)))
     }
-    /// The glass gives way a little under the finger.
+    /// Only a compact, single button gives way. On a strip the individual spot
+    /// already has press feedback and the other targets must stay still.
     fn squeeze(&mut self, n: usize, slot: Slot, down: bool) {
-        let on = if down { self.motion.feedback() } else { self.motion.bounce() };
-        let island = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(i)) if *i != Island::Apps);
-        // Letting go always counts, whatever the island has become since.
-        if !down || island && !self.motion.reduced {
-            let _ = self.screens[n].with(&self.st, self.motion, slot, |_, s| s.glass.press(down, on));
+        if down {
+            if self.motion.reduced || matches!(slot, Slot::Bar(Island::Apps | Island::Tray | Island::Status | Island::Desktops)) {
+                return;
+            }
+            let Some(s) = self.screens[n].surface(slot) else { return };
+            if !matches!(s.what, What::Island(_)) || s.rect.w.max(s.rect.h) > 64.0 {
+                return;
+            }
         }
+        // Always release, even if the island has changed size since the press.
+        let on = self.motion.feedback();
+        let _ = self.screens[n].with(&self.st, self.motion, slot, |_, s| s.glass.press(down, on));
     }
 
     fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
@@ -1947,8 +1954,11 @@ impl App {
             }
             Key::Tray => {
                 let here = self.here();
-                let arrow = self.screens.iter().any(|s| s.m.id == here && !crate::views::bar::other_tray(&self.st, s.ctx).is_empty());
-                self.open(if arrow { What::Widget(Island::Tray) } else { What::Quick(Quick::Main) }, Some(here), None);
+                let overflow = self.screen(here).is_some_and(|s| {
+                    let has_button = self.st.cfg.bar.tray_arrow || s.island(Island::Tray).is_some();
+                    has_button && !crate::views::bar::other_tray(&self.st, s.ctx).is_empty()
+                });
+                self.open(if overflow { What::Widget(Island::Tray) } else { What::Quick(Quick::Main) }, Some(here), None);
                 // The icons only have places once the panel has been painted.
                 self.focus_tray = true;
             }

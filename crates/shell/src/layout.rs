@@ -171,8 +171,7 @@ fn inset(st: &State, monitor: isize) -> f32 {
 /// How tall a panel of an island can be.
 pub fn room(st: &State, ctx: Ctx) -> f32 {
     // Beside an upright bar it has all of the height.
-    let over_the_bar = st.cfg.bar.floating_panels && !st.cfg.bar.edge.upright();
-    ctx.h - if over_the_bar { inset(st, ctx.monitor) + MARGIN } else { 24.0 }
+    ctx.h - if st.cfg.bar.edge.upright() { 24.0 } else { inset(st, ctx.monitor) + MARGIN }
 }
 /// The same island expands in place or anchors the floating widget.
 pub fn widget_owner(what: &What) -> Option<Island> {
@@ -184,7 +183,7 @@ pub fn widget_owner(what: &What) -> Option<Island> {
     }
 }
 /// Opening one panel closes the one before, which can move its island.
-pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
+pub fn anchored(st: &State, what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
     let island = match what {
         What::Start => Island::Start,
         _ => match widget_owner(what) {
@@ -192,7 +191,15 @@ pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
             None => return from,
         },
     };
-    places.iter().find(|p| p.0 == island).map_or(from, |p| p.1)
+    let Some((_, r)) = places.iter().find(|p| p.0 == island) else { return from };
+    if island == Island::Tray {
+        bar::tray_button(st, *r)
+    } else if island == Island::Status && r.contains(from.cx(), from.cy()) && (from.w < r.w || from.h < r.h) {
+        // A clock or weather button can share a long strip with unrelated controls.
+        from
+    } else {
+        *r
+    }
 }
 
 /// Islands that are switched on and find no room on a screen.
@@ -522,6 +529,64 @@ mod tests {
     }
 
     #[test]
+    fn tray_overflow_follows_the_button_without_reflowing_the_bar() {
+        use crate::overlay::{arrange, grows_from, place_of, Panel};
+        use crate::state::{Act, Quick};
+        use crate::ui::tests::Easel;
+        let sh = shared();
+        let easel = Easel::new();
+        let (mut ctx, mut st) = screen(1600.0, 1200.0);
+        st.cfg.bar.order = vec![Island::Apps, Island::Tray, Island::Status, Island::Start];
+        st.tasks = (0..6).map(|i| smooth_core::tasks::Task { id: i.to_string(), pinned: true, ..Default::default() }).collect();
+        for i in 0..14 {
+            let mut icon = smooth_platform::tray::Icon::default();
+            icon.pin_key = format!("app:chat:{i}");
+            icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+            if i < 12 {
+                st.cfg.bar.toggle_tray_pin(&icon.pin_key);
+            } else if i == 13 {
+                st.cfg.bar.toggle_tray_hidden(&icon.pin_key);
+            }
+            st.tray.push(icon);
+        }
+        let what = What::Widget(Island::Tray);
+        let stale = rect(2.0, 4.0, 1.0, 1.0);
+        for &edge in Edge::ALL {
+            st.cfg.bar.edge = edge;
+            for arrow in [true, false] {
+                st.cfg.bar.tray_arrow = arrow;
+                for rtl in [false, true] {
+                    st.rtl = rtl;
+                    let rest = arrange(&st, &sh, &mut ctx, None, None);
+                    let strip = rest.iter().find(|p| p.0 == Island::Tray).unwrap().1;
+                    let out = easel.draw(&st, ctx, (strip.w, strip.h), |ui| bar::draw(ui, Island::Tray));
+                    let mut buttons = out.spots.iter().filter(|s| matches!(&s.act, Act::Toggle(w) if *w == what));
+                    let button = buttons.next().unwrap();
+                    assert!(buttons.next().is_none() && matches!(button.alt, Act::Open(What::Quick(Quick::Tray))));
+                    let from = anchored(&st, &what, stale, &rest);
+                    assert_eq!(from, button.r.offset(strip.x, strip.y));
+                    assert_eq!(anchored(&st, &what, stale, &[]), stale);
+                    let visible = out.spots.iter().filter(|s| matches!(s.act, Act::Tray(_))).count();
+                    assert!(visible > 0 && visible < 12);
+                    let end = if arrow { 13 } else { 12 };
+                    assert_eq!(bar::other_tray(&st, ctx), (visible..end).collect::<Vec<_>>());
+                    let open = Panel { what: what.clone(), monitor: ctx.monitor, from };
+                    let apps = ctx.apps;
+                    assert!(grows_from(&st, &what).is_none());
+                    assert_eq!(arrange(&st, &sh, &mut ctx, Some(&open), None), rest);
+                    assert_eq!(ctx.apps, apps);
+                    let panel = place_of(&st, &sh, ctx, &open, None);
+                    assert!(on_screen(ctx, panel) && rest.iter().all(|p| apart(panel, p.1)));
+                    assert_eq!(edge.turn(panel.center_point()).0, edge.turn(from.center_point()).0);
+                }
+            }
+        }
+        st.cfg.bar.tray_arrow = false;
+        st.cfg.bar.tray_pins.truncate(1);
+        assert!(bar::other_tray(&st, ctx).is_empty(), "Win+B retains quick settings without overflow");
+    }
+
+    #[test]
     fn neighbours_make_room_for_an_open_panel() {
         let sh = shared();
         for (w, h) in [(1920.0, 1080.0), (2560.0, 1440.0), (1366.0, 768.0), (1080.0, 1920.0)] {
@@ -619,7 +684,7 @@ mod tests {
                         st.rtl = rtl;
                         let rest = arrange(&st, &sh, &mut ctx, None, None);
                         let logo = rest.iter().find(|p| p.0 == Island::Start).unwrap().1;
-                        let from = anchored(&What::Start, Rect::default(), &rest);
+                        let from = anchored(&st, &What::Start, Rect::default(), &rest);
                         assert_eq!(from, logo);
                         let before = ctx.apps;
                         let open = Panel { what: What::Start, monitor: ctx.monitor, from };
@@ -798,11 +863,11 @@ mod tests {
         for (what, i) in [(What::Weather, Island::Status), (What::Widget(Island::Cpu), Island::Cpu)] {
             let (old, new) = (at(&open, i), at(&rest, i));
             assert_ne!(old, new, "an open panel moves its neighbours");
-            assert_eq!(anchored(&what, old, &rest), new);
-            assert_eq!(anchored(&what, old, &[]), old);
+            assert_eq!(anchored(&st, &what, old, &rest), new);
+            assert_eq!(anchored(&st, &what, old, &[]), old);
         }
         let button = rect(902.0, 1033.0, 36.0, 32.0);
-        assert_eq!(anchored(&What::Widget(Island::Apps), button, &rest), button);
+        assert_eq!(anchored(&st, &What::Widget(Island::Apps), button, &rest), button);
     }
 
     #[test]

@@ -1194,7 +1194,11 @@ pub struct Surface {
 impl Surface {
     /// `anchor`: the point that stays while the glass grows.
     pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32)) -> Result<Surface> {
-        let glass = Glass::new(cx.gfx, overlay)?;
+        let glass = if crate::overlay::folds(cx.st, what) {
+            Glass::new_panel(cx.gfx, overlay, cx.st.cfg.bar.edge.upright())?
+        } else {
+            Glass::new(cx.gfx, overlay)?
+        };
         if matches!(what, What::Menu(_) | What::StartFolder(_)) {
             glass.over()?;
         }
@@ -1220,28 +1224,13 @@ impl Surface {
         let icon = views::start::tile_icon(self.page.place(at)?);
         self.page.in_view(at, icon).then(|| Shape { rect: px(icon.offset(self.rect.x, self.rect.y), scale), radius: views::start::FOLDER_RADIUS * scale })
     }
-    pub fn unfold(&self, cx: &Cx, icon: Option<Shape>) -> Result<()> {
-        if self.glass.leaving() {
-            // Reverse both fades and the shape spring without jumping back to the icon.
-            for v in [&self.page.root, &self.page.above] {
-                fade(v, None, 1.0, cx.motion.content_in(), Duration::ZERO)?;
-            }
-        } else {
-            if let Some(from) = icon.filter(|_| !cx.motion.reduced) {
-                self.glass.move_to(from, None)?;
-            }
-            self.page.enter(cx.motion, self.glass.anchor())?;
-        }
-        self.glass.move_to(self.shape(cx, self.rect), cx.motion.panel())?;
-        self.glass.fade_in(cx.motion.content_in())
+    /// The page stays on the glass from the first frame through the last.
+    /// A single progress value drives uniform scale and the rounded clip.
+    pub fn unfold(&self, motion: Motion, from: (f32, f32)) -> Result<()> {
+        self.glass.reveal(Some(from), motion.reveal(true, self.rect.w.max(self.rect.h) <= 280.0))
     }
-    pub fn fold(&self, motion: Motion, icon: Option<Shape>) -> Result<()> {
-        let out = motion.content_out();
-        // When Start itself is going away, the icon is no longer there.
-        let Some(to) = icon else { return self.glass.fade_out(out) };
-        self.page.leave(out)?;
-        self.glass.move_to(to, motion.retreat())?;
-        self.glass.fade_out(self.glass.left(Instant::now()))
+    pub fn fold(&self, motion: Motion) -> Result<()> {
+        self.glass.reveal(None, motion.reveal(false, self.rect.w.max(self.rect.h) <= 280.0))
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
@@ -1252,6 +1241,12 @@ impl Surface {
         let stays = matches!(what, What::Tip(_)) && (self.rect.cx() - r.cx()).abs() < 1.0 && self.rect.y == r.y;
         if change == views::Change::InPlace && other && !stays && !views::flows(&self.what, what) {
             change = views::Change::Page;
+        }
+        // A tab change during a reversal must not leave two translucent lists
+        // inside the crop. Swap the fully painted page in a single commit.
+        if change == views::Change::Content && self.glass.is_panel() {
+            change = views::Change::Page;
+            self.swapped = true;
         }
         self.what = what.clone();
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
@@ -1279,6 +1274,13 @@ impl Surface {
             };
             // Half a page must not stay behind.
             fill().inspect_err(|_| next.remove(&self.glass))?;
+            if self.glass.is_panel() {
+                // A search result or a quick-settings subpage can arrive mid-reveal.
+                // Replace it inside the current clip, never restart the entrance.
+                std::mem::replace(&mut self.page, next).remove(&self.glass);
+                self.rect = r;
+                return self.glass.move_to(self.shape(cx, r), spring);
+            }
             let out = cx.motion.content_out();
             // The pages change places even if they do not move: one of them would stay for good.
             let entered = next.enter(cx.motion, self.glass.anchor());

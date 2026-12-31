@@ -536,11 +536,19 @@ fn pinned_tray(st: &State, ctx: Ctx) -> (Vec<usize>, usize) {
     let visible = if pins.len() > slots && !st.cfg.bar.tray_arrow { slots - 1 } else { pins.len().min(slots) };
     (pins, visible)
 }
-/// What is behind the arrow.
+/// The arrow shows every remaining icon. The count only shows pins that did not fit.
+/// Keep the panel's own order, including a drag in progress.
 pub fn other_tray(st: &State, ctx: Ctx) -> Vec<usize> {
     let (pins, visible) = pinned_tray(st, ctx);
-    let mut all = if st.cfg.bar.tray_arrow { st.tray_icons() } else { vec![] };
-    all.retain(|i| !pins[..visible].contains(i));
+    if !st.cfg.bar.tray_arrow && pins.len() == visible {
+        return vec![];
+    }
+    let mut all = st.tray_icons();
+    if st.cfg.bar.tray_arrow {
+        all.retain(|i| !pins[..visible].contains(i));
+    } else {
+        all.retain(|i| pins[visible..].contains(i));
+    }
     all
 }
 
@@ -561,19 +569,37 @@ fn cell(slot: Rect, edge: Edge, long: f32, deep: f32) -> Rect {
 
 // Equal margins around a 32 px hit target on the 40 px strip, also on vertical bars.
 const TRAY_PAD: f32 = (H - 32.0) / 2.0;
+const TRAY_ARROW: f32 = 28.0;
+const TRAY_COUNT: f32 = 36.0;
 pub(super) const TRAY_CORNER: f32 = 6.0;
+
+/// Anchor to the actual hit target even when the tray changes width after opening.
+/// The arrow comes before the pins, the count after them.
+pub fn tray_button(st: &State, strip: Rect) -> Rect {
+    let (edge, arrow) = (st.cfg.bar.edge, st.cfg.bar.tray_arrow);
+    let len = if arrow { TRAY_ARROW } else { TRAY_COUNT };
+    let (start, _) = edge.turn((strip.x, strip.y));
+    let (total, _) = edge.turn((strip.w, strip.h));
+    let leading = arrow != crate::layout::mirrored(st);
+    let at = if leading { TRAY_PAD } else { total - TRAY_PAD - len };
+    edge.slide(cell(strip, edge, len, 32.0), start + at)
+}
+
+fn tray_toggle(ui: &mut Ui, q: Rect) {
+    ui.spot(q, tr("In the background"), TRAY_CORNER, Act::Toggle(What::Widget(Island::Tray))).alt = Act::Open(What::Quick(Quick::Tray));
+}
 
 fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     let ((pins, visible), arrow) = (pinned_tray(st, ctx), st.cfg.bar.tray_arrow);
-    let others = !other_tray(st, ctx).is_empty();
+    let others = arrow && st.tray_icons().iter().any(|i| !pins[..visible].contains(i));
     if pins.is_empty() && !others {
         return;
     }
     let edge = edge(st);
     f.gap(TRAY_PAD);
     if others {
-        f.add(28.0, |ui, r| {
-            let q = cell(r, edge, 28.0, 32.0);
+        f.add(TRAY_ARROW, |ui, r| {
+            let q = cell(r, edge, TRAY_ARROW, 32.0);
             // To where they open.
             let way = match edge {
                 Edge::Bottom => g::UP,
@@ -582,17 +608,17 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
                 Edge::Right => g::LEFT,
             };
             ui.p.icon(way, q, 11.0, ui.c.dim);
-            ui.spot(q, tr("In the background"), TRAY_CORNER, Act::Toggle(What::Widget(Island::Tray))).alt = Act::Open(What::Quick(Quick::Tray));
+            tray_toggle(ui, q);
         });
     }
     for &i in &pins[..visible] {
         f.add(32.0, |ui, r| super::quick::tray_icon(ui, i, r.center(32.0, 32.0)));
     }
     if visible < pins.len() && !arrow {
-        f.add(36.0, |ui, r| {
-            let q = cell(r, edge, 36.0, 32.0);
+        f.add(TRAY_COUNT, |ui, r| {
+            let q = cell(r, edge, TRAY_COUNT, 32.0);
             ui.center(&format!("+{}", pins.len() - visible), q, 12.0, 600, ui.c.dim);
-            ui.spot(q, tr("In the background"), TRAY_CORNER, Act::Toggle(What::Quick(Quick::Main)));
+            tray_toggle(ui, q);
         });
     }
     f.gap(TRAY_PAD);

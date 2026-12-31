@@ -14,7 +14,6 @@ def main():
         "tray-flat": ["tray-bar", "screen=1366x768", "set=bar.tray_arrow=true"],
         "tray-light": ["tray-bar", "light", "scale=1.25", "screen=1366x768"],
         "tray-floating": ["tray-bar", "screen=1366x768", 'set=bar.backing="off"'],
-        "tray-popup": ["bar-personal", "light", "screen=1366x768", "open=tray-arrow"],
         "clipboard-floating": ["bar-personal", "light", "screen=1366x768", "open=clips"],
         "clipboard-middle": ["clips", 'set=general.clips_at="middle"'],
         "clipboard-photos": ["clips-pictures", "light", "scale=1.25"],
@@ -36,6 +35,18 @@ def main():
     for name, options in starts.items():
         views[name + "-closed"] = options
         views[name] = [*options, "open=start-logo"]
+    # Use the same taskbar for each pair, including pins and the overflow arrow.
+    panels = {
+        "tray-popup": ["widget-tray", "light"],
+        "clock-popup": ["calendar", "light", "scale=1.25"],
+        "quick-popup": ["quick", "scale=1.5"],
+        "cpu-popup": ["widget-cpu", 'set=bar.edge="top"'],
+        "home-popup": ["home", "light", 'set=bar.backing="off"'],
+    }
+    for name, (panel, *options) in panels.items():
+        closed = ["bar-panels", "screen=1366x768", *options]
+        views[name + "-closed"] = closed
+        views[name] = [*closed, f"open={panel}"]
     for name, (view, *options) in views.items():
         target = out / f"{name}.png"
         subprocess.run([str(program), "--render", view, str(target), "zh-cn", *options], check=True, timeout=25)

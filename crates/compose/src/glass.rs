@@ -109,6 +109,8 @@ pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
     props: CompositionPropertySet,
+    // Unclipped depth and reveal progress. Only anchored panels need these.
+    reveal: Option<(usize, CompositionPropertySet)>,
     backdrop: SpriteVisual,
     tint: SpriteVisual,
     /// Hardly a trace of white, and only while the glass is drawn anew.
@@ -125,7 +127,7 @@ pub struct Glass {
     pressed: Cell<bool>,
     bare: Cell<bool>,
     lifted: Cell<(f32, f32)>,
-    fade_until: Cell<Option<Instant>>,
+    retire_at: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
 }
@@ -134,6 +136,12 @@ const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
 
 impl Glass {
     pub fn new(gfx: &Rc<Gfx>, overlay: (f32, f32)) -> Result<Glass> {
+        Self::build(gfx, overlay, None)
+    }
+    pub fn new_panel(gfx: &Rc<Gfx>, overlay: (f32, f32), upright: bool) -> Result<Glass> {
+        Self::build(gfx, overlay, Some(if upright { 2 } else { 3 }))
+    }
+    fn build(gfx: &Rc<Gfx>, overlay: (f32, f32), crop: Option<usize>) -> Result<Glass> {
         let c = &gfx.compositor;
         let props = c.CreatePropertySet()?;
         for n in NAMES.iter().chain(&[h!("ax"), h!("ay")]) {
@@ -188,12 +196,32 @@ impl Glass {
         kids.InsertAtTop(&shadow)?;
         kids.InsertAtTop(&body)?;
         kids.InsertAtTop(&rim)?;
-        kids.InsertAtTop(&above)?;
+        let reveal = if let Some(axis) = crop {
+            // Keep icons, the focus ring and the page inside the very same rounded clip.
+            // Scale uniformly about the button. Reveal the far edge a little later
+            // without stretching text, introducing an opacity track or moving siblings.
+            body.Children()?.InsertAtTop(&above)?;
+            let gate = c.CreatePropertySet()?;
+            gate.InsertScalar(h!("progress"), 0.0)?;
+            gate.InsertScalar(h!("depth"), 0.0)?;
+            let bind = |e: &HSTRING| -> Result<ExpressionAnimation> {
+                let x = c.CreateExpressionAnimationWithExpression(e)?;
+                x.SetReferenceParameter(h!("gate"), &gate)?;
+                Ok(x)
+            };
+            root.StartAnimation(h!("Scale"), &bind(h!("Vector3(gate.progress, gate.progress, 1)"))?)?;
+            props.StartAnimation(NAMES[axis], &bind(h!("gate.depth * (0.72 + 0.28 * gate.progress)"))?)?;
+            Some((axis, gate))
+        } else {
+            kids.InsertAtTop(&above)?;
+            None
+        };
         root.SetIsVisible(false)?;
         Ok(Glass {
             gfx: gfx.clone(),
             root,
             props,
+            reveal,
             backdrop,
             tint,
             veil,
@@ -207,7 +235,7 @@ impl Glass {
             pressed: Cell::new(false),
             bare: Cell::new(false),
             lifted: Cell::new((0.0, 0.0)),
-            fade_until: Cell::new(None),
+            retire_at: Cell::new(None),
             frost: RefCell::new(None),
         })
     }
@@ -321,6 +349,48 @@ impl Glass {
         self.move_to(shape, None)
     }
 
+    fn dimension(&self, i: usize) -> (&CompositionPropertySet, &'static HSTRING) {
+        match &self.reveal {
+            Some((axis, gate)) if i == *axis => (gate, h!("depth")),
+            _ => (&self.props, NAMES[i]),
+        }
+    }
+    pub fn is_panel(&self) -> bool {
+        self.reveal.is_some()
+    }
+    /// A closing panel stays fully painted, but leaves hit testing at once.
+    /// On reversal the implicit first key is the current compositor value.
+    pub fn reveal(&self, origin: Option<(f32, f32)>, transition: smooth_motion::Reveal) -> Result<()> {
+        let Some((_, gate)) = &self.reveal else { return Err(Error::from_hresult(windows::Win32::Foundation::E_UNEXPECTED)) };
+        let open = origin.is_some();
+        let to = if open { 1.0 } else { 0.0 };
+        if let Some((x, y)) = origin {
+            if !self.leaving() {
+                self.root.SetCenterPoint(Vector3 { X: x, Y: y, Z: 0.0 })?;
+            }
+            self.root.SetIsVisible(true)?;
+        }
+        let time = transition.time;
+        if time.is_zero() {
+            gate.StopAnimation(h!("progress"))?;
+            gate.InsertScalar(h!("progress"), to)?;
+            self.retire_at.set(None);
+            self.visible.set(open);
+            return self.root.SetIsVisible(open);
+        }
+        let c = &self.gfx.compositor;
+        let [x1, y1, x2, y2] = transition.curve;
+        let ease = c.CreateCubicBezierEasingFunction(Vector2 { X: x1, Y: y1 }, Vector2 { X: x2, Y: y2 })?;
+        let progress = c.CreateScalarKeyFrameAnimation()?;
+        progress.SetStopBehavior(AnimationStopBehavior::LeaveCurrentValue)?;
+        progress.InsertKeyFrameWithEasingFunction(1.0, to, &ease)?;
+        progress.SetDuration(span(time))?;
+        gate.StartAnimation(h!("progress"), &progress)?;
+        self.visible.set(open);
+        // Allow the compositor to present the final frames before recycling the visual.
+        self.retire_at.set((!open).then(|| Instant::now() + time + Duration::from_millis(34)));
+        Ok(())
+    }
     /// Head for a shape. `None` jumps there.
     pub fn move_to(&self, s: Shape, spring: Option<Spring>) -> Result<()> {
         let now = Instant::now();
@@ -330,7 +400,8 @@ impl Glass {
             if a.target() == target[i] && (spring.is_some() || a.settled(now)) {
                 continue;
             }
-            drive(&self.gfx.compositor, &self.props, NAMES[i], a, target[i], spring, now)?;
+            let (props, name) = self.dimension(i);
+            drive(&self.gfx.compositor, props, name, a, target[i], spring, now)?;
         }
         Ok(())
     }
@@ -338,10 +409,11 @@ impl Glass {
     /// stuck on its way, and nothing tells.
     pub fn settle(&self) -> Result<()> {
         let now = Instant::now();
-        for (a, name) in self.values.borrow_mut().iter_mut().zip(NAMES) {
+        for (i, a) in self.values.borrow_mut().iter_mut().enumerate() {
             if a.settled(now) {
                 let to = a.target();
-                drive(&self.gfx.compositor, &self.props, name, a, to, None, now)?;
+                let (props, name) = self.dimension(i);
+                drive(&self.gfx.compositor, props, name, a, to, None, now)?;
             }
         }
         Ok(())
@@ -371,14 +443,14 @@ impl Glass {
     }
     pub fn show(&self) -> Result<()> {
         self.visible.set(true);
-        self.fade_until.set(None);
+        self.retire_at.set(None);
         self.root.SetIsVisible(true)?;
         fade(&self.root, None, 1.0, Duration::ZERO, Duration::ZERO)?;
         scale(&self.root, None, 1.0, None, Duration::ZERO)
     }
     pub fn hide(&self) -> Result<()> {
         self.visible.set(false);
-        self.fade_until.set(None);
+        self.retire_at.set(None);
         self.root.SetIsVisible(false)
     }
     /// Have all of it drawn again for a moment. Windows keeps the blur it has until something in front of
@@ -448,22 +520,22 @@ impl Glass {
     pub fn fade_in(&self, time: Duration) -> Result<()> {
         let from = (!self.leaving()).then_some(0.0);
         self.visible.set(true);
-        self.fade_until.set(None);
+        self.retire_at.set(None);
         self.root.SetIsVisible(true)?;
         fade(&self.root, from, 1.0, time, Duration::ZERO)
     }
     pub fn fade_out(&self, time: Duration) -> Result<()> {
         self.visible.set(false);
-        self.fade_until.set(Some(Instant::now() + time));
+        self.retire_at.set(Some(Instant::now() + time));
         fade(&self.root, None, 0.0, time, Duration::ZERO)
     }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {
-        self.fade_until.get().is_some()
+        self.retire_at.get().is_some()
     }
     /// Finish a `pop_out`. Returns when to call again.
     pub fn tick(&self, now: Instant) -> Result<Option<Instant>> {
-        match self.fade_until.get() {
+        match self.retire_at.get() {
             Some(t) if now >= t => self.hide().map(|_| None),
             other => Ok(other),
         }
