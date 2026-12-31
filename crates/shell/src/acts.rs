@@ -725,8 +725,8 @@ impl App {
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
             }
-            Act::Install => {
-                if let Err(e) = crate::install::begin() {
+            Act::Install(install) => {
+                if let Err(e) = crate::install::begin(install) {
                     self.say(tr("That did not work"), &e.message());
                 }
             }

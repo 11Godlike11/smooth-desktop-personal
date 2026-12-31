@@ -519,6 +519,9 @@ pub struct Bar {
     pub right: Vec<Island>,
     /// Neither islands nor apps can be dragged to another place.
     pub locked: bool,
+    /// Saved middle-row pill centre relative to each display's centre, in logical pixels.
+    pub locked_at: BTreeMap<String, f32>,
+    pub same_height: bool,
     pub all_screens: bool,
     /// What is different on single screens, by a name that stays the same when the computer starts again.
     pub screens: BTreeMap<String, OnScreen>,
@@ -595,6 +598,9 @@ pub struct Bar {
     /// Preferred side of Apps for older layouts and explicit placement. The saved rows take precedence.
     pub start_on_left: bool,
     pub start_pins: Option<crate::start::StartPins>,
+    /// Legacy Smooth Desktop app id → folder name, consumed once pins are known.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub start_folders: BTreeMap<String, String>,
     /// Persistent notification icon identities, in the order they were pinned: `guid:…`, or what `tray_key` says.
     pub tray_pins: Vec<String>,
     /// The others the way somebody has put them. New ones come last.
@@ -738,6 +744,7 @@ impl Bar {
         if self.layout() == Some(to) {
             return;
         }
+        self.locked_at.clear();
         use Island::*;
         let is = |i: &Island| self.zone(*i).is_some();
         let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | ShowDesktop));
@@ -758,6 +765,7 @@ impl Bar {
         (self.left, self.order, self.right) = (new.left, new.order, new.right);
         self.start_on_left = new.start_on_left;
         self.app_order.clear();
+        self.locked_at.clear();
         self.place_tray();
         for s in self.screens.values_mut() {
             s.without.clear();
@@ -1243,6 +1251,8 @@ impl Default for Bar {
             left: vec![],
             right: vec![],
             locked: false,
+            locked_at: BTreeMap::new(),
+            same_height: false,
             all_screens: true,
             screens: BTreeMap::new(),
             apps_on: AppsOn::Everywhere,
@@ -1290,6 +1300,7 @@ impl Default for Bar {
             start_on_left: false,
             profiles: BTreeMap::new(),
             start_pins: None,
+            start_folders: BTreeMap::new(),
             tray_pins: vec![],
             tray_order: vec![],
             by_tray: vec![],
@@ -1556,7 +1567,12 @@ impl Config {
         self.bar.repair();
         let mut seen = std::collections::HashSet::new();
         self.quick.tiles.retain(|t| seen.insert(*t));
+        self.bar.locked_at.retain(|_, x| self.bar.locked && x.is_finite());
+        if !self.bar.start_folders.is_empty() && self.bar.start_pins.is_none() {
+            self.bar.start_pins = self.bar.pins.as_deref().map(crate::start::StartPins::from_bar);
+        }
         if let Some(pins) = &mut self.bar.start_pins {
+            pins.adopt(&std::mem::take(&mut self.bar.start_folders));
             pins.repair();
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
@@ -1855,6 +1871,25 @@ mod tests {
         let week = |t: &str| Config::parse(t).general.week;
         assert_eq!([week(""), week("[general]\nweek_starts_monday = true"), week("[general]\nweek_starts_monday = false")], [Week::Auto, Week::Monday, Week::Sunday]);
         assert_eq!(week("[general]\nweek_starts_monday = true\nweek = \"saturday\""), Week::Saturday, "what was chosen since counts");
+    }
+    #[test]
+    fn desktop_layout_and_legacy_folders_survive_a_restart() {
+        let old = "[bar]\nlocked=true\nsame_height=true\nstart_pins=['a','b','c','d','e']\n[bar.locked_at]\npanel=-37.5\ninvalid=nan\n[bar.start_folders]\nd='Work'\nb='Work'\ne='Solo'\ngone='Missing'";
+        let mut c = Config::parse(old);
+        assert!(c.bar.same_height && c.bar.locked && c.bar.start_folders.is_empty());
+        assert_eq!(c.bar.locked_at.len(), 1);
+        assert_eq!(c.bar.locked_at["panel"], -37.5);
+        let p = c.bar.start_pins.as_ref().unwrap();
+        assert_eq!(p.folder(1).unwrap().apps, ["b", "d"]);
+        assert_eq!(p.folder(1).unwrap().name, "Work");
+        assert_eq!(p.0.len(), 4);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.locked = false;
+        c.repair();
+        assert!(c.bar.locked_at.is_empty());
+        assert!(!Config::default().bar.same_height);
+        let waiting = Config::parse("[bar.start_folders]\na='Work'");
+        assert_eq!(waiting.bar.start_folders.len(), 1);
     }
     #[test]
     fn china_calendar_respects_existing_calendars_and_update_preferences() {

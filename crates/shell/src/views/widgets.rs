@@ -633,7 +633,7 @@ fn screen(ui: &mut Ui, mut a: Rect) {
     if st.screen_day < 0 {
         ui.icon_button(h.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Next day"), Act::ScreenDay(st.screen_day + 1));
     } else {
-        h.cut_right(30.0);
+        ui.p.icon(g::RIGHT, h.cut_right(30.0).center(28.0, 28.0), 15.0, c.dim.alpha(c.dim.a * 0.35));
     }
     ui.icon_button(h.cut_right(30.0).center(28.0, 28.0), g::LEFT, tr("Previous day"), Act::ScreenDay(st.screen_day - 1));
     let name = match st.screen_day {
@@ -666,7 +666,7 @@ fn screen(ui: &mut Ui, mut a: Rect) {
             if d == day { c.text } else { c.faint },
         );
         if d <= today {
-            ui.spot(r, &pair(weekday(d.weekday()), span(st.screen.total(d))), 9.0, Act::ScreenDay(d.days() - today.days())).role = Role::Radio(d == day);
+            ui.spot(rect(r.x, r.y - 4.0, r.w, r.h + 3.0), &pair(weekday(d.weekday()), span(st.screen.total(d))), 12.0, Act::ScreenDay(d.days() - today.days())).role = Role::Radio(d == day);
         }
     }
     let top = st.screen.top(day, 6);

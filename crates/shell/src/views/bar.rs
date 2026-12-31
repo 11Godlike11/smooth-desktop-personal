@@ -19,13 +19,17 @@ use smooth_platform::tray::Pace;
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
+/// Depth of the reserved pill slot. Notifications can grow beyond this.
+pub fn pill_h(st: &State) -> f32 {
+    if st.cfg.bar.same_height { H } else { PILL_H }
+}
 pub const SLOT: f32 = 42.0;
 /// Stable key for the Start sprite and its custom image.
 pub const START: &str = "start:";
 pub const BIN: &str = "shell:RecycleBinFolder";
 /// The picture of a screenshot in the pill.
 const SHOT_H: f32 = 34.0;
-const SHOT_GAP: f32 = 6.0;
+const SHOT_SIDE: f32 = 10.0;
 pub const SHOT_ROUND: f32 = 10.0;
 /// The most room for words of one's own.
 const WORDS_W: f32 = 320.0;
@@ -46,7 +50,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn new<'u>(ui: Option<&'u mut Ui<'a, 'p>>, sh: &'u Shared, st: &State, ctx: Ctx, i: Island) -> Flow<'u, 'a, 'p> {
         let down = st.cfg.bar.edge.upright() && (i != Island::Pill || !st.pill_lies(ctx.monitor));
         let h = match i {
-            Island::Pill if down => PILL_H,
+            Island::Pill if down => pill_h(st),
             Island::Pill => pill_height(st, ctx.monitor),
             _ => H,
         };
@@ -114,20 +118,20 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 }
 /// How much of an upright bar the pill keeps, whatever it says and however large it is for that.
 pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: true };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: pill_h(st), down: true };
     brief(&mut f, st, st.pill_rest());
     f.x.ceil()
 }
 /// How wide the pill is when it lies, also while it does not.
 pub fn pill_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: pill_h(st), down: false };
     pill(&mut f, st, ctx);
     f.x.ceil()
 }
 pub fn pill_height(st: &State, monitor: isize) -> f32 {
     match st.pill(monitor) {
         Pill::Toast => 62.0,
-        _ => PILL_H,
+        _ => pill_h(st),
     }
 }
 pub fn draw(ui: &mut Ui, i: Island) {
@@ -135,7 +139,9 @@ pub fn draw(ui: &mut Ui, i: Island) {
     let (sh, upright) = (ui.p.shared(), st.cfg.bar.edge.upright());
     if let Some(whole) = whole(st, i, ctx.monitor) {
         let a = ui.p.area();
-        let s = ui.spot(a, &whole.0, super::radius(st, &What::Island(i), (a.w, a.h)), whole.1);
+        // The outer island already has the configured radius.
+        let s = ui.spot(a, &whole.0, 0.0, whole.1);
+        s.glow = Some(super::radius(st, &What::Island(i), (a.w, a.h)));
         let toast = st.toast.as_ref().filter(|_| i == Island::Pill && st.pill(ctx.monitor) == Pill::Toast);
         s.alt = toast.and_then(|t| super::note::about(st, &t.note, t.to == To::Flash)).unwrap_or(Act::Open(What::Menu(Menu::Bar)));
         s.detail = detail(st, i, ctx.monitor);
@@ -1276,8 +1282,14 @@ pub fn music_color(st: &State) -> Color {
 /// Where the picture of a screenshot sits in the pill.
 pub fn shot_place(st: &State) -> Option<Rect> {
     let p = st.stash.get(st.shot?.id)?.picture?;
-    let w = (SHOT_H * p.w as f32 / p.h.max(1) as f32).clamp(SHOT_H, 64.0).round();
-    Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
+    let h = SHOT_H.min(pill_h(st) - 12.0);
+    let w = (h * p.w as f32 / p.h.max(1) as f32).clamp(h, 64.0).round();
+    Some(rect(SHOT_SIDE, (pill_h(st) - h) / 2.0, w, h))
+}
+
+fn two_lines(r: Rect) -> (Rect, Rect) {
+    let top = r.cy() - 17.0;
+    (rect(r.x, top, r.w, 18.0), rect(r.x, top + 17.0, r.w, 16.0))
 }
 
 /// How wide a key of the music is, and what is before the title.
@@ -1287,7 +1299,7 @@ const COVER: f32 = 48.0;
 fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let c = ui.c;
     let full = ui.p.measure(&t.title, 13.0, 600);
-    let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
+    let (title, artist) = if t.artist.is_empty() { (r, None) } else { (two_lines(r).0, Some(two_lines(r).1)) };
     let style = Ui::style(13.0, 600, c.text, Align::Left);
     if full > r.w && st.cfg.look.marquee && st.moves() && !st.saving() {
         ui.out.marquee = Some((title, t.title.clone(), style));
@@ -1335,7 +1347,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
     match what {
         Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
             // As round as it gets.
-            (AtRest::Dot, _) => f.add(PILL_H, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
+            (AtRest::Dot, _) => f.add(pill_h(st), |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
             (AtRest::Weather, Some(w)) => {
                 f.gap(16.0);
                 f.text(sky_glyph(w.sky, w.day), 16.0, 400, c.text);
@@ -1377,8 +1389,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 if n > 1 {
                     return ui.text(&title, r, 13.0, 600, if waits { c.warn } else { c.text });
                 }
-                ui.text(&title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
-                ui.text(doing(a.phase), rect(r.x, 23.0, r.w, 16.0), 11.5, 400, if waits { c.warn } else { c.dim });
+                ui.text(&title, two_lines(r).0, 13.0, 600, c.text);
+                ui.text(doing(a.phase), two_lines(r).1, 11.5, 400, if waits { c.warn } else { c.dim });
             });
             f.gap(18.0);
         }
@@ -1511,7 +1523,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         }
         Pill::Shot => {
             let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_place(st)?))) else { return };
-            f.gap(SHOT_GAP);
+            f.gap(place.x);
             f.add(place.w, |ui, r| {
                 let r = r.center(place.w, place.h);
                 match item.face().and_then(|p| st.icon(&format!("{}{p}", crate::icons::BIG))) {
@@ -1523,12 +1535,12 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     _ => ui.p.fill(r, SHOT_ROUND, c.track),
                 }
             });
-            f.gap(11.0);
+            f.gap(SHOT_SIDE);
             let (title, sub) = (tr("Screenshot"), tr("Drag it anywhere"));
             let w = f.sh.measure(title, 13.0, 600, None).0.max(f.sh.measure(sub, 11.5, 400, None).0).ceil() + 2.0;
             f.add(w, |ui, r| {
-                ui.text(title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
-                ui.text(sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+                ui.text(title, two_lines(r).0, 13.0, 600, c.text);
+                ui.text(sub, two_lines(r).1, 11.5, 400, c.dim);
             });
             f.gap(20.0);
         }
@@ -1606,12 +1618,12 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
 fn brief(f: &mut Flow, st: &State, what: Pill) {
     let c = f.c;
     let level = |f: &mut Flow, glyph: char, v: f32| {
-        f.add(PILL_H, |ui, r| {
+        f.add(pill_h(st), |ui, r| {
             ui.p.ring(r.cx(), r.cy(), 16.0, 2.6, v, c.accent, c.track);
             ui.p.icon(glyph, r, 15.0, c.text);
         })
     };
-    let sign = |f: &mut Flow, glyph: char| f.add(PILL_H, |ui, r| ui.p.icon(glyph, r, 17.0, c.dim));
+    let sign = |f: &mut Flow, glyph: char| f.add(pill_h(st), |ui, r| ui.p.icon(glyph, r, 17.0, c.dim));
     match what {
         Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
             (AtRest::Weather, Some(w)) => {
@@ -1628,7 +1640,7 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
                 f.text(&st.day_number(day), 17.0, 600, c.text);
                 f.gap(9.0);
             }
-            _ => f.add(PILL_H, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
+            _ => f.add(pill_h(st), |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
         },
         Pill::Agents => {
             let list = st.busy_agents();
@@ -1698,13 +1710,13 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
         }
         Pill::Toast => {
             let Some(t) = &st.toast else { return };
-            f.add(PILL_H, |ui, r| super::note::face(ui, t, r));
+            f.add(pill_h(st), |ui, r| super::note::face(ui, t, r));
         }
         Pill::Volume => level(f, volume_glyph(st), st.louder.as_ref().map_or(if st.sound.muted { 0.0 } else { st.sound.volume }, |l| l.1)),
         Pill::Light => level(f, g::SUN, st.light.map_or(0.0, |l| l.0)),
         Pill::Keyboard => {
             let l = st.keyboard.layout().map_or("", |l| &l.short);
-            f.add(PILL_H, |ui, r| ui.center(l, r, 14.0, 600, c.text));
+            f.add(pill_h(st), |ui, r| ui.center(l, r, 14.0, 600, c.text));
         }
         Pill::Hint => sign(f, st.hint.as_ref().map_or(g::BELL, |h| h.glyph)),
         Pill::Shot => sign(f, g::CAMERA),
@@ -1737,8 +1749,11 @@ fn clock_face(f: &mut Flow, st: &State, clock: bool, date: &str) {
     if f.down {
         // An upright bar has room for one part per line. Keep the same type weight for every part.
         let numbers = time.split(|c: char| !c.is_ascii_digit()).filter(|n| !n.is_empty());
+        // A single-digit hour stays as wide as its minutes. Respect an explicit custom format.
+        let numbers = numbers.map(|n| if cfg.time_format.is_empty() { format!("{n:0>2}") } else { n.to_owned() });
         let half: String = time.chars().filter(|c| c.is_alphabetic() || *c == '.').collect();
-        for part in numbers.chain([half.as_str(), date]).filter(|p| !p.is_empty()) {
+        for line in numbers.chain([half, date.to_string()]).filter(|p| !p.is_empty()) {
+            let part = line.as_str();
             let fit = ((f.h - 6.0) / f.wide(part, size, weight).max(1.0)).min(1.0);
             f.add(size + 4.0, |ui, r| ui.p.centred_label(part, r, (size * fit).max(8.0), weight, ink));
         }

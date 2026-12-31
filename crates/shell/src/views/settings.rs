@@ -386,6 +386,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.backing",
             "bar.separate_capsules",
             "bar.locked",
+            "bar.locked_at",
+            "bar.same_height",
             "bar.scrolling",
         ],
         Page::Islands => &[
@@ -566,8 +568,10 @@ fn general(l: &mut List) {
     );
     l.toggle(tr("Update holiday dates daily"), tr("Checks the personal GitHub repository when this calendar is active"), cfg.general.holiday_updates, |c| c.general.holiday_updates ^= true);
     l.section("Windows");
-    if !st.installed {
-        l.button(tr("Install Smooth"), tr("Copies it to your programs and adds it to Start and to Installed apps"), tr("Install"), Act::Install);
+    if st.installed {
+        l.button(tr("Smooth is installed"), &crate::install::home().to_string_lossy(), tr("Uninstall…"), Act::Install(false));
+    } else {
+        l.button(tr("Install Smooth"), tr("Copies it to your programs and adds it to Start and to Installed apps"), tr("Install"), Act::Install(true));
     }
     l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
     l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
@@ -755,6 +759,7 @@ fn bar(l: &mut List) {
     if cfg.bar.backing != Backing::Off {
         l.toggle(tr("Keep individual capsules"), tr("Opaque background under the capsules"), cfg.bar.separate_capsules, |c| c.bar.separate_capsules ^= true);
     }
+    l.toggle(tr("Same height for all islands"), tr("Keep extra space for notifications"), cfg.bar.same_height, |c| c.bar.same_height ^= true);
     l.toggle(tr("Lock the layout"), tr("Islands and apps stay where they are"), cfg.bar.locked, |c| c.bar.locked ^= true);
     l.button(tr("Reset the layout"), tr("The islands you see at the start come back to their places"), tr("Reset"), Act::Set(Rc::new(|c| c.bar.reset_layout())));
     if !cfg.bar.edge.upright() {

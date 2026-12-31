@@ -993,7 +993,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                     let (dx, dy) = if expanded.is_some() && !st.cfg.bar.separate_capsules { (0.0, 0.0) } else { sunk };
                     let (r, what) = (r.offset(cut.0 + dx, cut.1 + dy), expanded.cloned().unwrap_or(What::Island(*i)));
                     let radius = views::radius(st, &what, (r.w, r.h));
-                    let raised = expanded.is_some() || edge.turn((r.w, r.h)).1 > views::bar::PILL_H;
+                    let raised = expanded.is_some() || edge.turn((r.w, r.h)).1 > views::bar::pill_h(st);
                     if whole && overlay::shelf_surface(st.cfg.bar.separate_capsules, *i, raised) {
                         if raised {
                             shadow(p, st, r, radius);

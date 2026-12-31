@@ -331,6 +331,7 @@ pub struct Painter<'a> {
     seen: Rect,
     clips: Vec<Rect>,
     mirrored: bool,
+    corners: f32,
     /// Texts keep the digits they have.
     verbatim: Cell<bool>,
 }
@@ -351,7 +352,7 @@ impl<'a> Painter<'a> {
             dc.SetTransform(&base);
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         }
-        Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![], mirrored: false, verbatim: Cell::new(false) }
+        Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![], mirrored: false, corners: 1.0, verbatim: Cell::new(false) }
     }
     /// Lay everything out from right to left. Who draws goes on counting from the left; only here it is turned around.
     /// Pictures, rings and the letters themselves stay as they are.
@@ -410,7 +411,26 @@ impl<'a> Painter<'a> {
             self.dc.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: v2(a.0, a.1), endPoint: v2(b.0, b.1) }, None, &col).ok()
         }
     }
+    /// A painter belongs to a particular view. Never change unrelated windows or render threads.
+    pub fn set_corners(&mut self, factor: f32) {
+        self.corners = factor.clamp(0.0, 1.0);
+    }
+    pub fn rounded(&self, a: Rect, radius: f32) -> f32 {
+        let side = a.w.min(a.h);
+        let full = radius * 2.0 >= side - 0.5;
+        // Leave circles, thin tracks, dots and switch thumbs alone.
+        if self.corners >= 1.0 || side <= 12.0 || full && (side <= 26.0 || (a.w - a.h).abs() < 1.0) {
+            radius
+        } else {
+            radius.min(side / 2.0) * self.corners
+        }
+    }
     pub fn fill(&self, a: Rect, radius: f32, col: Color) {
+        self.fill_part(a, a, radius, col);
+    }
+    /// Use the slider outline for both layers, even at the minimum.
+    pub fn fill_part(&self, a: Rect, whole: Rect, radius: f32, col: Color) {
+        let radius = self.rounded(whole, radius);
         if col.a <= 0.0 || a.w <= 0.0 || a.h <= 0.0 || !self.sees(a) {
             return;
         }
@@ -421,6 +441,7 @@ impl<'a> Painter<'a> {
         }
     }
     pub fn fill_gradient(&self, a: Rect, radius: f32, stops: &[(f32, Color)], horizontal: bool) {
+        let radius = self.rounded(a, radius);
         let q = radius.min(a.w / 2.0).min(a.h / 2.0);
         let start = (self.at_x(a.x), a.y);
         let end = if horizontal { (self.at_x(a.right()), a.y) } else { (start.0, a.bottom()) };
@@ -430,6 +451,7 @@ impl<'a> Painter<'a> {
         }
     }
     pub fn stroke(&self, a: Rect, radius: f32, width: f32, col: Color) {
+        let radius = self.rounded(a, radius);
         let a = self.at(a).inset(width / 2.0, width / 2.0);
         let q = (radius - width / 2.0).max(0.0).min(a.w / 2.0).min(a.h / 2.0);
         if let Some(b) = self.brush(col) {
@@ -650,6 +672,7 @@ impl<'a> Painter<'a> {
     }
     /// The image covering `a` (cropped, never stretched), with rounded corners.
     pub fn image(&self, b: &Bitmap, a: Rect, radius: f32, opacity: f32) {
+        let radius = self.rounded(a, radius);
         if !self.sees(a) {
             return;
         }

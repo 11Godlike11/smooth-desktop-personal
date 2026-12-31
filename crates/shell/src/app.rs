@@ -2497,6 +2497,11 @@ impl App {
         let bar = st.cfg.bar.pins.as_deref().map(mend);
         let order = mend(&st.cfg.bar.app_order);
         let mut start = st.cfg.bar.start_pins.clone();
+        if start.is_none() && !st.cfg.bar.start_folders.is_empty() && !st.taskbar_pins.is_empty() {
+            let mut pins = smooth_core::start::StartPins::from_bar(&st.taskbar_pins);
+            pins.adopt(&st.cfg.bar.start_folders);
+            start = Some(pins);
+        }
         if let Some(pins) = &mut start {
             pins.mend(|id| smooth_core::tasks::mend_pin(id, &st.shortcuts, &apps, &shared));
         }
@@ -3820,6 +3825,21 @@ impl App {
     /// Apart from `set`, or the program would hold a copy of all this for every one of its callers.
     fn changed(&mut self, was: Config) {
         self.st.cfg.repair();
+        let bar = &self.st.cfg.bar;
+        if was.bar.edge.upright() != bar.edge.upright() || was.bar.zone(Island::Pill) != bar.zone(Island::Pill) {
+            self.st.cfg.bar.locked_at.clear();
+        }
+        if self.st.cfg.bar.locked && !was.bar.locked && self.st.cfg.bar.locked_at.is_empty() {
+            // Measure the resting row. An open settings sheet or a grown panel must not be pinned.
+            for s in &self.screens {
+                let Some(display) = self.st.displays.iter().find(|d| d.monitor == s.m.id) else { continue };
+                if let Some(r) = s.resting_island(&self.st, Island::Pill) {
+                    let offset = s.seat(r).middle() - s.edge.turn((s.ctx.w, s.ctx.h)).0 / 2.0;
+                    let offset = if crate::layout::mirrored(&self.st) { -offset } else { offset };
+                    self.st.cfg.bar.locked_at.insert(display.key.clone(), offset);
+                }
+            }
+        }
         let now = self.st.cfg.clone();
         if was == now {
             return;
@@ -3861,6 +3881,9 @@ impl App {
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
+        }
+        if was.bar.same_height != now.bar.same_height || was.bar.distance != now.bar.distance {
+            self.reserve();
         }
         if was.pill.quiet != now.pill.quiet {
             media::quiet(&now.pill.quiet);

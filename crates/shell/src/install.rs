@@ -60,7 +60,9 @@ pub fn set_autostart(on: bool) -> Done {
 fn folder(var: &str, rest: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(var).unwrap_or_default()).join(rest)
 }
-fn home() -> PathBuf {
+// This edition has always installed to one fixed, per-user directory.
+// Never derive a deletion or replacement target from a registry string.
+pub fn home() -> PathBuf {
     folder("LOCALAPPDATA", r"Programs\Smooth Desktop Personal")
 }
 fn shortcut() -> PathBuf {
@@ -81,18 +83,21 @@ fn stop(file: &Path) -> Done {
 
 /// Whether this is the installed copy, and not one that runs from where it was downloaded to.
 pub fn installed() -> bool {
-    exe() == home().join("SmoothDesktopPersonal.exe")
+    same_copy(&exe(), &home().join("SmoothDesktopPersonal.exe")) && util::reg_text(HKEY_CURRENT_USER, REMOVE, "UninstallString").is_some()
+}
+fn same_copy(a: &Path, b: &Path) -> bool {
+    a == b || a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
 }
 /// Install from inside the running program. A second process does it, as this one has to leave for the installed copy.
-pub fn begin() -> Done {
-    Command::new(exe()).arg("--install").spawn().map(drop).map_err(wrong)
+pub fn begin(install: bool) -> Done {
+    Command::new(exe()).arg(if install { "--install" } else { "--uninstall" }).spawn().map(drop).map_err(wrong)
 }
 /// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
 pub fn install() -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
     let (from, to) = (exe(), home().join("SmoothDesktopPersonal.exe"));
-    if from != to {
+    if !same_copy(&from, &to) {
         stop(&to)?;
         std::fs::create_dir_all(home()).map_err(wrong)?;
         // MSVC links the loader statically. GNU ships the Microsoft loader beside the exe.
@@ -122,7 +127,7 @@ pub fn install() -> Done {
     for (k, v) in [("EstimatedSize", size), ("NoModify", 1), ("NoRepair", 1)] {
         util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, k, v)?;
     }
-    if from != to {
+    if !same_copy(&from, &to) {
         // From now on Windows starts the installed copy, not the downloaded one.
         if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
             util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
@@ -137,7 +142,7 @@ pub fn install() -> Done {
 /// After an update: *Installed apps* in Windows should show the version that is there now.
 pub fn refresh() {
     let to = home().join("SmoothDesktopPersonal.exe");
-    if exe() != to || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
+    if !same_copy(&exe(), &to) || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
         return;
     }
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
@@ -174,7 +179,7 @@ pub fn uninstall() -> Done {
         smooth_core::store::forget(&util::data_dir());
     }
     ask(tr("Smooth has been removed."), MB_OK | MB_ICONINFORMATION);
-    if exe() == to {
+    if same_copy(&exe(), &to) {
         // A running program cannot delete itself, so a command does it a moment later:
         // remove the executable, any bundled loader, and the folder if empty.
         let extra = if cfg!(target_env = "gnu") { format!(r#" "{}""#, to.with_file_name("WebView2Loader.dll").display()) } else { String::new() };

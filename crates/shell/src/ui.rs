@@ -297,11 +297,13 @@ pub enum Kind {
 impl<'a, 'p> Ui<'a, 'p> {
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
         p.mirror(st.rtl);
+        p.set_corners(st.cfg.look.corners / 100.0);
         Ui { p, st, c: st.pal, out: Out::default(), ctx }
     }
     /// What the view declared, where it really is on the page. Until then all places count from the side where one begins to
     /// read; whoever paints afterwards means the real ones too.
     pub fn done(self) -> Out {
+        self.p.set_corners(1.0);
         let mut out = self.out;
         if self.p.mirrored() {
             out.mirror(self.p.size.0);
@@ -365,7 +367,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             label: label.into(),
             detail: String::new(),
             role: Role::Button,
-            glow: Some(glow),
+            glow: Some(self.p.rounded(r, glow)),
             value: 0.0,
             tip: None,
             drag: None,
@@ -427,7 +429,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         let q = r.h / 2.0;
         self.plate(r, q, self.c.track);
         let fill = rect(r.x, r.y, (r.h + (r.w - r.h) * v).max(r.h), r.h);
-        self.p.fill(fill, q, self.c.accent);
+        self.p.fill_part(fill, r, q, self.c.accent);
         if let Some(gl) = glyph {
             self.p.icon(gl, rect(r.x, r.y, r.h, r.h), (r.h * 0.44).min(17.0), self.c.on_accent);
         }

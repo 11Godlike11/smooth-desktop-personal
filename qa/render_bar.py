@@ -7,6 +7,8 @@ def main():
     out.mkdir(exist_ok=True)
     program = Path("target/release/smooth-desktop.exe").resolve()
     views = {
+        "equal-height": ["bar-personal", "light", "screen=1366x768", "set=bar.same_height=true"],
+        "square-controls": ["settings-keys", "light", "set=look.corners=0.0", "scroll=230"],
         "clock-light": ["bar-personal", "light", "screen=1366x768", "set=status.two_lines=true", 'set=status.date="iso"'],
         "clock-dark": ["bar-personal", "scale=1.25", "screen=1366x768", "set=status.seconds=true"],
         "tray-flat": ["tray-bar", "screen=1366x768", "set=bar.tray_arrow=true"],

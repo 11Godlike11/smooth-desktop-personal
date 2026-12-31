@@ -397,8 +397,8 @@ pub enum Act {
     Here,
     Set(Change),
     Autostart(bool),
-    /// Copy this program to the user's programs and go on from there.
-    Install,
+    /// Install, or ask before uninstalling the installed copy.
+    Install(bool),
     /// Write the settings into a file of the user's choice, or take them from one.
     Space(crate::parts::Space),
     ChooseTool(Tool),

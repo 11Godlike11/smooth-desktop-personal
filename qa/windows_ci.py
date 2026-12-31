@@ -49,6 +49,7 @@ TESTS = [
     "what_is_said_of_one_screen_counts_beside_others",
     "a_pill_never_lies_on_what_is_open_beside_an_upright_bar",
     "menu_follows_an_island_when_a_panel_closes",
+    "desktop_layout_equal_depth_and_per_display_lock",
     "a_full_bar_gives_up_widgets_before_apps",
     "the_recycle_bin_stays_when_the_apps_are_many",
     "win_tab_toggles_once_even_if_win_is_released_first",

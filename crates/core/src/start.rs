@@ -150,6 +150,35 @@ impl StartPins {
         Self(ids.iter().cloned().map(Pin::App).collect())
     }
 
+    /// Group only loose pins, preserving their order and existing folder IDs.
+    pub fn adopt(&mut self, old: &std::collections::BTreeMap<String, String>) {
+        if old.is_empty() {
+            return;
+        }
+        let mut groups = std::collections::BTreeMap::<&str, Vec<String>>::new();
+        for p in &self.0 {
+            if let Pin::App(a) = p {
+                if let Some(name) = old.get(a).filter(|name| !name.trim().is_empty()) {
+                    groups.entry(name).or_default().push(a.clone());
+                }
+            }
+        }
+        let mut ids: HashSet<_> = self.folders().map(|f| f.id).collect();
+        let mut next = (1..).filter(|id| ids.insert(*id));
+        self.0.retain_mut(|pin| {
+            let Pin::App(app) = pin else { return true };
+            let Some(name) = old.get(app) else { return true };
+            let Some(apps) = groups.get_mut(name.as_str()) else { return true };
+            if apps.is_empty() {
+                return false;
+            }
+            if apps.len() > 1 {
+                *pin = Pin::Folder(Folder { id: next.next().unwrap(), name: name.clone(), apps: std::mem::take(apps) });
+            }
+            true
+        });
+    }
+
     pub fn folder(&self, id: u32) -> Option<&Folder> {
         self.folders().find(|f| f.id == id)
     }

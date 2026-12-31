@@ -1038,3 +1038,6 @@ Mainland China calendar = Mainland China calendar
 Lunar dates, solar terms and days off with the Gregorian calendar = Lunar dates, solar terms and days off with the Gregorian calendar
 Update holiday dates daily = Update holiday dates daily
 Checks the personal GitHub repository when this calendar is active = Checks the personal GitHub repository when this calendar is active
+Same height for all islands = Same height for all islands
+Keep extra space for notifications = Keep extra space for notifications
+Smooth is installed = Smooth is installed

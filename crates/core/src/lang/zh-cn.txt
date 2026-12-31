@@ -1041,3 +1041,6 @@ Mainland China calendar = 中国大陆日历
 Lunar dates, solar terms and days off with the Gregorian calendar = 公历下显示农历、节气与放假调休
 Update holiday dates daily = 每日更新放假调休安排
 Checks the personal GitHub repository when this calendar is active = 使用中国大陆日历时，从自用版 GitHub 仓库检查更新
+Same height for all islands = 统一胶囊高度
+Keep extra space for notifications = 通知展开时仍会自动增高
+Smooth is installed = 已安装 Smooth Desktop 自用版
