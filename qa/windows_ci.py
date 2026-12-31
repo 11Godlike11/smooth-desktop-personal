@@ -15,6 +15,13 @@ EXE = "SmoothDesktopPersonal.exe"
 MARKER = Path("release/version.txt")
 STABLE = re.compile(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 TESTS = [
+    "a_file_is_not_moved_to_where_it_is",
+    "an_administrator_gets_the_folder_and_a_window_of_their_own",
+    "the_first_row_in_view_is_found",
+    "the_finished_picture_comes_back_only_for_what_it_was_made_of",
+    "picker_shortcuts_follow_registry_and_protect_text_edits",
+    "one_card_under_several_ids_stays_one_and_twins_stay_two",
+    "poll_tells_pending_from_arrived_and_from_a_finished_worker",
     "keys::tests::",
     "capsule_shelf_fills_gaps",
     "floating_panels_leave_their_islands_in_place",
@@ -105,6 +112,7 @@ def decide():
 def check_windows():
     # Compile the combined feature set once. Test matching is verified to catch a renamed filter.
     args = ["cargo", "test", "--locked", "-p", "smooth-platform", "-p", "smooth-compose",
+            "-p", "rust-explorer", "-p", "winrust-picker", "-p", "rtaskmgr-win32",
             "-p", "smooth-shell", "--lib", "--bins", "--", "--color", "never", *TESTS]
     result = subprocess.run(args, stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
     print(result.stdout, flush=True)

@@ -68,6 +68,7 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
         let mut ghiml: isize = 0;
         let list = CreateWindowExW(0, w("SysListView32").as_ptr(), ptr::null(), WS_CHILD | WS_VISIBLE | view | if desk() { 0 } else { LVS_OWNERDATA } | LVS_EDITLABELS | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS, 0, 0, 0, 0, h, 0 as _, inst, ptr::null());
         put(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER) as isize);
+        put(list, LVM_SETCALLBACKMASK, LVIS_CUT as usize, 0); // or the icon views never ask which files are cut
         let mut fi: SHFILEINFOW = std::mem::zeroed();
         let il = SHGetFileInfoW(w("C:\\").as_ptr(), 0, &mut fi, size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX | SHGFI_SMALLICON);
         put(list, LVM_SETIMAGELIST, LVSIL_SMALL as usize, il as isize);
@@ -115,6 +116,7 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
             // system's own groups; it is shown instead of `list` while the folder is grouped by date in the icon view
             glist = CreateWindowExW(0, w("SysListView32").as_ptr(), ptr::null(), WS_CHILD | LVS_ICON | LVS_EDITLABELS | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS, 0, 0, 0, 0, h, 0 as _, inst, ptr::null());
             put(glist, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER) as isize);
+            put(glist, LVM_SETCALLBACKMASK, LVIS_CUT as usize, 0);
             // own image list with `GROUP_HEAD_PAD` blank pixels above each picture (see pad_group)
             let gl = ImageList_Create(thumb(), thumb() + ui::sc(GROUP_HEAD_PAD), ILC_COLOR32, 1, 16);
             ghiml = gl as isize;
