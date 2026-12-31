@@ -742,6 +742,7 @@ pub struct State {
     pub forecast: usize,
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
+    pub holidays: smooth_core::cn_days::Schedule,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
@@ -953,6 +954,7 @@ impl State {
             forecast: 0,
             towns: vec![],
             events: vec![],
+            holidays: smooth_core::cn_days::Schedule::bundled(),
             own: vec![],
             todos: vec![],
             stash: Default::default(),
@@ -1043,6 +1045,9 @@ impl State {
     pub fn today(&self) -> Date {
         Date::of(self.now)
     }
+    pub fn chinese_calendar(&self) -> bool {
+        self.cfg.general.chinese_calendar(i18n::language_code())
+    }
     pub fn h24(&self) -> bool {
         use smooth_core::config::Clock;
         match self.cfg.general.clock {
@@ -1055,6 +1060,7 @@ impl State {
     pub fn first_day(&self) -> usize {
         use smooth_core::config::Week;
         match self.cfg.general.week {
+            Week::Auto if self.chinese_calendar() => 0,
             Week::Auto => self.week,
             Week::Monday => 0,
             Week::Saturday => 5,
@@ -1670,6 +1676,19 @@ pub mod tests {
         // Alone, a screen without a clock would be the only one there is.
         st.displays.remove(0);
         assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, count, None));
+    }
+    #[test]
+    fn china_calendar_starts_on_monday_unless_the_user_chooses() {
+        use smooth_core::config::{ChinaCalendar, Week};
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.week = 6;
+        st.cfg.general.china_calendar = ChinaCalendar::On;
+        assert_eq!(st.first_day(), 0);
+        st.cfg.general.week = Week::Saturday;
+        assert_eq!(st.first_day(), 5);
+        st.cfg.general.week = Week::Auto;
+        st.cfg.general.china_calendar = ChinaCalendar::Off;
+        assert_eq!(st.first_day(), 6);
     }
     #[test]
     fn the_calendar_turns_by_what_it_shows() {

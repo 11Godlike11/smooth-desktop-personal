@@ -1,5 +1,6 @@
 //! The pill's main panel: music, timer, things kept, the day.
 use super::bar::{greeting, music_color};
+use super::china;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
@@ -216,14 +217,22 @@ pub fn draw(ui: &mut Ui) {
 /// How many weeks the calendar of the clock shows: always as many as the longest month has, so that it stays as it is while
 /// one turns its leaves.
 const WEEKS: usize = 6;
+fn month_row(st: &State, ctx: Ctx) -> f32 {
+    if st.chinese_calendar() { ((crate::layout::room(st, ctx) - 218.0) / WEEKS as f32).floor().clamp(40.0, 50.0) } else { 40.0 }
+}
+
+fn detail_height(st: &State, ctx: Ctx) -> f32 {
+    if st.chinese_calendar() && crate::layout::room(st, ctx) >= 456.0 { 30.0 } else { 0.0 }
+}
+
 fn month_events(st: &State, ctx: Ctx) -> (usize, f32) {
-    let rest = PAD + 34.0 + 22.0 + WEEKS as f32 * 40.0 + 8.0 + 8.0 + 40.0 + PAD - 4.0;
+    let rest = PAD + 34.0 + 22.0 + WEEKS as f32 * month_row(st, ctx) + detail_height(st, ctx) + 8.0 + 8.0 + 40.0 + PAD - 4.0;
     let most = ((crate::layout::room(st, ctx) - rest) / EVENT).max(1.0) as usize;
     let n = st.agenda(st.day).len().clamp(1, EVENTS).min(most);
     (n, rest + n as f32 * EVENT)
 }
 pub fn month_size(st: &State, ctx: Ctx) -> (f32, f32) {
-    (384.0, month_events(st, ctx).1)
+    (if st.chinese_calendar() { 448.0_f32.min(ctx.w - 24.0) } else { 384.0 }, month_events(st, ctx).1)
 }
 /// The month on its own, for the clock.
 pub fn month(ui: &mut Ui) {
@@ -583,7 +592,9 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
     let (st, c) = (ui.st, ui.c);
     let (whole, weeks) = (fixed.is_some() || st.month, fixed.unwrap_or_else(|| weeks(st)));
     let today = st.today();
-    ui.out.leaves = Some(rect(a.x, a.y, a.w, 34.0 + 22.0 + weeks as f32 * 40.0));
+    let china = st.chinese_calendar();
+    let row = if fixed.is_some() { month_row(st, ui.ctx) } else { 40.0 };
+    ui.out.leaves = Some(rect(a.x, a.y, a.w, 34.0 + 22.0 + weeks as f32 * row));
     let mut head = a.cut_top(34.0);
     let step = |n: i64| Act::Day(st.leaf(n, whole));
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Later"), step(1));
@@ -591,7 +602,7 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
     if st.day != today {
         ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
-    let title = st.month_year(st.day);
+    let title = if china { format!("{}年{}月", st.day.y, st.day.m) } else { st.month_year(st.day) };
     let w = ui.p.measure(&title, 14.0, 600) + 34.0;
     let mut t = head.cut_left(w);
     if fixed.is_none() {
@@ -601,7 +612,9 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
     }
     ui.text(&title, t, 14.0, 600, c.text);
     // What the chosen day is called in the second calendar, if that fits.
-    if let Some(d) = st.second(st.day).filter(|d| ui.p.measure(&d.full, 12.0, 400) <= head.w) {
+    if china {
+        china::source(ui, head);
+    } else if let Some(d) = st.second(st.day).filter(|d| ui.p.measure(&d.full, 12.0, 400) <= head.w) {
         ui.text(&d.full, head, 12.0, 400, c.faint);
     }
 
@@ -609,11 +622,17 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
     let first = if whole { from } else { st.day }.week_start(st.first_day());
     let names = a.cut_top(22.0).columns(7, 4.0);
     for (i, r) in names.into_iter().enumerate() {
-        ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
+        let weekday = first.add(i as i64).weekday();
+        let label = if china { ["一", "二", "三", "四", "五", "六", "日"][weekday] } else { weekday_short(weekday).trim_end_matches('.') };
+        ui.center(label, r, 11.5, 400, c.faint);
     }
     for week in 0..weeks {
-        for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
+        for (i, r) in a.cut_top(row).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
             let d = first.add((week * 7 + i) as i64);
+            if china {
+                china::cell(ui, r, d, whole && !(0..len).contains(&(d.days() - from.days())));
+                continue;
+            }
             let on = d == st.day;
             let q = r.center(36.0, 36.0);
             if on {
@@ -658,8 +677,18 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
         }
     }
     a.cut_top(8.0);
-    let list = a.cut_top(events as f32 * EVENT);
-    match st.agenda(st.day).len() {
+    let detail = if fixed.is_some() { detail_height(st, ui.ctx) } else { 0.0 };
+    let count = st.agenda(st.day).len();
+    if detail > 0.0 && count > 0 {
+        china::detail(ui, a.cut_top(detail).inset(4.0, 0.0));
+    }
+    let mut list = a.cut_top(events as f32 * EVENT);
+    if count == 0 && detail > 0.0 {
+        // Keep the field in place, but give the break information the agenda's empty row.
+        list.h += a.cut_top(detail).h;
+    }
+    match count {
+        0 if china => china::detail(ui, list.inset(4.0, 0.0)),
         0 => ui.text(tr("Nothing planned"), list.inset(4.0, 0.0), 13.0, 400, c.dim),
         n => ui.out.day = Some((list, n as f32 * EVENT)),
     }
@@ -787,6 +816,32 @@ mod tests {
         assert_eq!((list.h, total), (4.0 * EVENT, 7.0 * EVENT));
         let rows = easel.draw(&st, ctx, (list.w, total), day).spots;
         assert_eq!(rows.iter().filter(|s| matches!(s.act, Act::EventDelete(_))).count(), 7);
+    }
+    #[test]
+    fn chinese_calendar_preserves_agenda_and_links_the_notice() {
+        use smooth_core::{config::ChinaCalendar, date::Date};
+        let easel = Easel::new();
+        let mut st = state();
+        st.cfg.general.china_calendar = ChinaCalendar::On;
+        st.day = Date::new(2027, 2, 6);
+        st.own = vec![smooth_core::store::OwnEvent { title: "Lunch".into(), start: st.day.at(780) }];
+        for h in [1080.0, 540.0] {
+            let ctx = screen(h);
+            let size = month_size(&st, ctx);
+            assert!(size.1 <= crate::layout::room(&st, ctx));
+            let out = easel.draw(&st, ctx, size, month);
+            assert_eq!(out.spots.iter().filter(|s| matches!(s.role, Role::Radio(_))).count(), 42);
+            assert!(out.spots.iter().any(|s| matches!(&s.act, Act::Url(url) if url == st.holidays.source(2027).unwrap().1)));
+            assert!(out.spots.iter().any(|s| s.role == Role::Radio(true) && s.detail.contains("正月初一") && s.detail.contains("春节放假")));
+            assert!(out.spots.iter().any(|s| matches!(s.act, Act::Day(d) if d == Date::new(2027, 2, 14)) && s.detail.contains("春节补班")));
+            let list = out.day.unwrap().0;
+            assert!(out.spots.iter().any(|s| matches!(s.act, Act::Field(Field::Agenda)) && s.r.y >= list.bottom() && s.r.bottom() <= size.1));
+        }
+        let ctx = screen(800.0);
+        st.holidays = Default::default();
+        let out = easel.draw(&st, ctx, month_size(&st, ctx), month);
+        assert!(!out.spots.iter().any(|s| matches!(s.act, Act::Url(_)) || s.detail.contains("放假") || s.detail.contains("补班")));
+        assert!(out.spots.iter().any(|s| s.role == Role::Radio(true) && s.detail.contains("春节")));
     }
     #[test]
     fn the_month_of_the_clock_keeps_its_height() {

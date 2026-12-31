@@ -1039,3 +1039,7 @@ Search and gestures = Search and gestures
 Drag to capture = Drag to capture
 Full screen = Full screen
 Could not copy the screenshot. Try again. = Could not copy the screenshot. Try again.
+Mainland China calendar = Mainland China calendar
+Lunar dates, solar terms and days off with the Gregorian calendar = Lunar dates, solar terms and days off with the Gregorian calendar
+Update holiday dates daily = Update holiday dates daily
+Checks the personal GitHub repository when this calendar is active = Checks the personal GitHub repository when this calendar is active

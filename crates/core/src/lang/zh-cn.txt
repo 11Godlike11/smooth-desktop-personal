@@ -1037,3 +1037,7 @@ Search and gestures = 搜索与手势
 Drag to capture = 拖动框选
 Full screen = 全屏截图
 Could not copy the screenshot. Try again. = 截图复制失败，请重试。
+Mainland China calendar = 中国大陆日历
+Lunar dates, solar terms and days off with the Gregorian calendar = 公历下显示农历、节气与放假调休
+Update holiday dates daily = 每日更新放假调休安排
+Checks the personal GitHub repository when this calendar is active = 使用中国大陆日历时，从自用版 GitHub 仓库检查更新

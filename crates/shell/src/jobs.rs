@@ -1,6 +1,7 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
 use crate::ask::{self, Audience, Outcome, Who};
 use smooth_core::agents::{Agent, Maker};
+use smooth_core::cn_days::Schedule;
 use smooth_core::color::Color;
 use smooth_core::config::{Ai, Config, Tool};
 use smooth_core::date::{self, Date};
@@ -112,6 +113,7 @@ pub enum Msg {
     /// Latitude and longitude of this computer, if Windows tells.
     Here(u64, Option<(f64, f64)>),
     Events(u64, Vec<Event>),
+    Holidays(Schedule),
     Github(u64, Vec<(Date, u8, u32)>),
     Meter(u64, Result<MeterStatus, String>),
     MeterBle(u64, Result<Vec<HistorySample>, String>),
@@ -500,6 +502,74 @@ pub fn here(link: &Link) {
     let (link, turn) = (link.clone(), TOWNS.next());
     thread("here", move || link.send(Msg::Here(turn, os::place::here().ok())));
 }
+const HOLIDAY_LIMIT: usize = 128 * 1024;
+const HOLIDAY_FILE: &str = "china-holidays.json";
+const HOLIDAY_URL: &str = "https://raw.githubusercontent.com/11Godlike11/smooth-desktop-personal/main/calendar/china.json";
+const HOLIDAY_API: &str = "https://api.github.com/repos/11Godlike11/smooth-desktop-personal/contents/calendar/china.json?ref=main";
+
+fn cached_holidays(path: &Path) -> std::io::Result<Option<Schedule>> {
+    use std::io::Read;
+    let file = match std::fs::File::open(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        other => other?,
+    };
+    let mut bytes = Vec::new();
+    file.take(HOLIDAY_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+    Ok(std::str::from_utf8(&bytes).ok().and_then(Schedule::parse))
+}
+
+pub fn load_holidays(current: &mut Schedule) {
+    if let Ok(Some(cached)) = cached_holidays(&data_dir().join(HOLIDAY_FILE)) {
+        if cached.revision() > current.revision() && cached.covers(current) {
+            *current = cached;
+        }
+    }
+}
+
+/// Avoid a second request for an unchanged calendar. A blocked or outdated mirror
+/// can still be recovered from the same public file via the GitHub Contents API.
+fn holiday_update(current: &Schedule, raw: Option<Vec<u8>>, api: impl FnOnce() -> Option<Vec<u8>>) -> Option<(Schedule, Vec<u8>)> {
+    let check = |bytes: Vec<u8>| {
+        let next = Schedule::parse(std::str::from_utf8(&bytes).ok()?)?;
+        (next.revision() >= current.revision() && next.covers(current)).then_some((next, bytes))
+    };
+    raw.and_then(check).or_else(|| api().and_then(check)).filter(|(next, _)| next.revision() > current.revision())
+}
+
+/// Recheck disk under a lock separate from the atomically replaced file. A
+/// delayed download must not overwrite a newer revision from another instance.
+fn cache_holidays(path: &Path, next: &Schedule, bytes: &[u8]) -> Option<()> {
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    let lock = std::fs::File::options().write(true).create(true).truncate(false).open(path.with_extension("lock")).ok()?;
+    lock.try_lock().ok()?;
+    if let Some(old) = cached_holidays(path).ok()? {
+        if next.revision() <= old.revision() || !next.covers(&old) {
+            return None;
+        }
+    }
+    smooth_core::store::write_atomic(path, bytes).ok()
+}
+
+pub fn holidays(link: &Link, current: Schedule) {
+    static FETCHING: Mutex<()> = Mutex::new(());
+    let link = link.clone();
+    thread("holidays", move || {
+        let Ok(_guard) = FETCHING.try_lock() else { return };
+        let raw = os::web::fetch(HOLIDAY_URL, HOLIDAY_LIMIT, |_| {}).ok();
+        let api = || os::web::github_raw(HOLIDAY_API, HOLIDAY_LIMIT).ok();
+        if let Some((next, bytes)) = holiday_update(&current, raw, api) {
+            let _ = cache_holidays(&data_dir().join(HOLIDAY_FILE), &next, &bytes);
+        }
+        // Another instance may have won the race while the network was busy.
+        let previous = current.revision();
+        let mut latest = current;
+        load_holidays(&mut latest);
+        if latest.revision() > previous {
+            link.send(Msg::Holidays(latest));
+        }
+    });
+}
+
 /// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
 pub fn calendars(link: &Link, urls: Vec<String>) {
     // Many years of appointments can be longer than other documents.
@@ -928,6 +998,56 @@ pub fn load_settings(link: &Link) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn holiday_updates_use_a_valid_fallback_but_never_drop_years_or_go_backwards() {
+        let current = Schedule::bundled();
+        let bundled = include_bytes!("../../../calendar/china.json").to_vec();
+        let mut data: serde_json::Value = serde_json::from_slice(&bundled).unwrap();
+        data["revision"] = (current.revision() + 1).into();
+        let newer = serde_json::to_vec(&data).unwrap();
+        data["years"].as_array_mut().unwrap().pop();
+        let partial = serde_json::to_vec(&data).unwrap();
+        assert!(holiday_update(&current, Some(bundled.clone()), || panic!("already current")).is_none());
+        for raw in [None, Some(vec![0xff]), Some(vec![b' '; HOLIDAY_LIMIT + 1]), Some(partial)] {
+            assert!(holiday_update(&current, raw.clone(), || None).is_none());
+            let (next, bytes) = holiday_update(&current, raw, || Some(newer.clone())).unwrap();
+            assert_eq!(bytes, newer);
+            assert_eq!(next.revision(), current.revision() + 1);
+            assert!(holiday_update(&next, Some(bundled.clone()), || None).is_none());
+        }
+    }
+
+    #[test]
+    fn holiday_updates_add_a_whole_new_year_without_an_executable_update() {
+        let bundled = include_bytes!("../../../calendar/china.json");
+        let mut older: serde_json::Value = serde_json::from_slice(bundled).unwrap();
+        older["revision"] = 1.into();
+        older["years"].as_array_mut().unwrap().retain(|y| y["year"] != 2027);
+        let old = Schedule::parse(&older.to_string()).unwrap();
+        let day = Date::new(2027, 1, 31);
+        assert!(old.day(day).is_none() && old.source(day.y).is_none());
+        let (new, _) = holiday_update(&old, Some(bundled.to_vec()), || panic!("valid raw update")).unwrap();
+        assert_eq!(new.day(day), Some(("春节", false)));
+        assert_eq!(new.source(day.y).unwrap().0, "国办发明电〔2026〕10号");
+        assert_eq!(new.source(2026), old.source(2026));
+    }
+
+    #[test]
+    fn holiday_updates_recheck_the_cache_after_downloading() {
+        let path = std::env::temp_dir().join(format!("smooth-holidays-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let current = Schedule::bundled();
+        let bundled = include_bytes!("../../../calendar/china.json");
+        let mut data: serde_json::Value = serde_json::from_slice(bundled).unwrap();
+        data["revision"] = (current.revision() + 1).into();
+        let (next, bytes) = holiday_update(&current, Some(serde_json::to_vec(&data).unwrap()), || None).unwrap();
+        cache_holidays(&path, &next, &bytes).unwrap();
+        assert!(cache_holidays(&path, &current, bundled).is_none());
+        assert_eq!(cached_holidays(&path).unwrap(), Some(next));
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("lock"));
+    }
 
     #[test]
     fn claude_app_file_finds_msix_and_picks_newest() {

@@ -56,3 +56,12 @@ git diff --cached --stat
 ```sh
 python maintenance/test_sync.py
 ```
+
+## 中国大陆放假调休数据
+
+程序内置构建时的 [calendar/china.json](../calendar/china.json)，启用中国大陆日历且允许更新时，启动及之后每 24 小时检查自用仓库 main 的同一份文件。只下载数据。不要把调休表绑到程序版本或上游同步基线。
+
+1. 查看已有年份与修订号。检索中国政府网及政府网站全文转载的国务院办公厅年度通知和更正，尤其留意下一年度通知。逐项核对标题、年份、文号、起止日期、跨月跨年安排和周末上班日期，保留可直接访问的政府原文。没有原文或信息矛盾时保留已核实的数据，不预测调休。
+2. 使用现有 schema 1。每年一条记录，含 year、source（HTTPS 的 gov.cn 或其子域名原文）、notice 和 holidays。每个假期用 name、含首尾的 start/end 和 work 数组，日期均为 YYYY-MM-DD。合并的国庆中秋按同一假期记录。保留旧年份，只在内容变化时将 revision 增至北京时间 YYYYMMDD 与旧值加一中的较大者。
+3. 在集成分支执行 `cargo test --locked -p smooth-core cn_days` 与 `cargo test --locked -p smooth-core cn_lunar`。Windows CI 的 holiday_updates 测试覆盖年度新增、损坏文件、旧版及缓存回退。复核月历里“休”“班”和原文链接，尤其检查跨月补班。必要时用[香港天文台公历与农历对照表](https://www.hko.gov.hk/tc/gts/time/conversion.htm)复核农历与节气。
+4. 验证通过才快进 main，核对远端文件与本地哈希。纯数据更新无需改 release/version.txt、打标签或另发程序。出错时保留历史，在更高修订号中修正。

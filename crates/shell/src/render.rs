@@ -232,6 +232,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "calendar" => What::Calendar,
+        "calendar-spring" | "calendar-makeup" | "calendar-week" | "calendar-unknown" => {
+            st.cfg.general.china_calendar = smooth_core::config::ChinaCalendar::On;
+            st.day = match name {
+                "calendar-makeup" => Date::new(2027, 1, 31),
+                "calendar-unknown" => Date::new(2035, 4, 5),
+                _ => Date::new(2027, 2, 6),
+            };
+            if name == "calendar-week" { What::ClockHome } else { What::Calendar }
+        }
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;

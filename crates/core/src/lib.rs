@@ -7,6 +7,8 @@ pub mod bluetooth;
 pub mod bubble;
 pub mod calc;
 pub mod calendars;
+pub use calendars::cn_lunar;
+pub mod cn_days;
 pub mod codes;
 pub mod config;
 pub mod copilot;

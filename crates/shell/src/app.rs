@@ -121,6 +121,7 @@ pub enum Tick {
     Devices,
     Weather,
     Calendars,
+    Holidays,
     Github,
     Meter,
     Limits,
@@ -465,6 +466,7 @@ impl App {
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
+        jobs::load_holidays(&mut st.holidays);
         st.user = util::user_name();
         st.todos = store::load(&file(TODOS));
         st.own = store::load(&file(OWN));
@@ -630,7 +632,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Meter, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Holidays, Tick::Github, Tick::Meter, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.look_at_keyboard();
@@ -1125,6 +1127,12 @@ impl App {
                 if let Some(t) = &self.st.cfg.weather.town {
                     jobs::weather(&self.link, t, self.st.cfg.weather.air);
                     self.after(Tick::Weather, 30 * 60_000);
+                }
+            }
+            Tick::Holidays => {
+                if !self.run.hands_off && !self.run.trial && self.st.chinese_calendar() && self.st.cfg.general.holiday_updates {
+                    jobs::holidays(&self.link, self.st.holidays.clone());
+                    self.later(Tick::Holidays, 24 * 60 * 60_000);
                 }
             }
             Tick::Calendars => {
@@ -1931,6 +1939,12 @@ impl App {
             Msg::Towns(_, v) => {
                 st.towns = v;
                 self.dirty |= topic::VIEW;
+            }
+            Msg::Holidays(next) => {
+                if next.revision() > st.holidays.revision() && next.covers(&st.holidays) {
+                    st.holidays = next;
+                    self.dirty |= topic::AGENDA;
+                }
             }
             Msg::Events(_, v) => {
                 st.events = v;
@@ -3872,6 +3886,15 @@ impl App {
         }
         if was.weather.air != now.weather.air {
             self.later(Tick::Weather, 0);
+        }
+        if was.general.china_calendar != now.general.china_calendar
+            || was.general.holiday_updates != now.general.holiday_updates
+            || was.general.language != now.general.language
+            || was.general.calendar != now.general.calendar
+            || was.general.second_calendar != now.general.second_calendar
+        {
+            self.later(Tick::Holidays, 0);
+            self.dirty |= topic::AGENDA;
         }
         if was.feeds.calendars != now.feeds.calendars {
             self.st.events.clear();

@@ -162,6 +162,7 @@ choice!(
     /// The calendars a day can be shown in. `Off` is only for the second one.
     Calendar { Off, Gregorian, Persian, Islamic, Hebrew, Chinese, Vietnamese, Korean }
 );
+choice!(ChinaCalendar { Auto, On, Off });
 impl Calendar {
     /// Those whose months can be the ones on show.
     pub const MAIN: [Self; 4] = [Self::Gregorian, Self::Persian, Self::Islamic, Self::Hebrew];
@@ -461,6 +462,10 @@ pub struct General {
     pub calendar: Calendar,
     /// Another one, whose days stand below those of the month.
     pub second_calendar: Calendar,
+    /// Mainland China labels and holiday schedule on the Gregorian calendar.
+    pub china_calendar: ChinaCalendar,
+    /// Check for new schedules only when that calendar is in use.
+    pub holiday_updates: bool,
     pub welcomed: bool,
     /// A separate channel preference. P1 always wrote updates=false for the disabled
     /// upstream channel. Persist an explicit opt-out from personal releases independently.
@@ -1165,6 +1170,15 @@ pub struct Ai {
 }
 
 impl General {
+    pub fn chinese_calendar(&self, language: &str) -> bool {
+        self.calendar == Calendar::Gregorian
+            && match self.china_calendar {
+                ChinaCalendar::Auto => language == "zh-cn" && matches!(self.second_calendar, Calendar::Off | Calendar::Chinese),
+                ChinaCalendar::On => true,
+                ChinaCalendar::Off => false,
+            }
+    }
+
     pub const SIZE_MIN: f32 = 70.0;
     pub const SIZE_MAX: f32 = 150.0;
     /// The size for a place on the slider. It moves in steps, so that a whole number is easy to hit.
@@ -1193,6 +1207,8 @@ impl Default for General {
             week: Week::Auto,
             calendar: Calendar::Gregorian,
             second_calendar: Calendar::Off,
+            china_calendar: ChinaCalendar::Auto,
+            holiday_updates: true,
             welcomed: false,
             updates: true,
         }
@@ -1839,6 +1855,29 @@ mod tests {
         let week = |t: &str| Config::parse(t).general.week;
         assert_eq!([week(""), week("[general]\nweek_starts_monday = true"), week("[general]\nweek_starts_monday = false")], [Week::Auto, Week::Monday, Week::Sunday]);
         assert_eq!(week("[general]\nweek_starts_monday = true\nweek = \"saturday\""), Week::Saturday, "what was chosen since counts");
+    }
+    #[test]
+    fn china_calendar_respects_existing_calendars_and_update_preferences() {
+        let mut cfg = Config::parse("[general]\ncalendar = 'gregorian'");
+        let g = &mut cfg.general;
+        assert_eq!((g.china_calendar, g.holiday_updates), (ChinaCalendar::Auto, true));
+        assert!(g.chinese_calendar("zh-cn") && !g.chinese_calendar("zh-tw") && !g.chinese_calendar("en"));
+        g.second_calendar = Calendar::Chinese;
+        assert!(g.chinese_calendar("zh-cn"));
+        g.second_calendar = Calendar::Vietnamese;
+        assert!(!g.chinese_calendar("zh-cn"));
+        g.china_calendar = ChinaCalendar::On;
+        assert!(g.chinese_calendar("en"));
+        g.calendar = Calendar::Persian;
+        assert!(!g.chinese_calendar("zh-cn"));
+        g.calendar = Calendar::Gregorian;
+        g.second_calendar = Calendar::Off;
+        g.china_calendar = ChinaCalendar::Off;
+        g.holiday_updates = false;
+        assert!(!g.chinese_calendar("zh-cn"));
+        assert_eq!(Config::parse(&cfg.text().unwrap()).general, cfg.general);
+        let reset = cfg.reset(&["general.china_calendar", "general.holiday_updates"]).general;
+        assert_eq!((reset.china_calendar, reset.holiday_updates), (ChinaCalendar::Auto, true));
     }
     #[test]
     fn not_every_calendar_can_be_the_main_one() {

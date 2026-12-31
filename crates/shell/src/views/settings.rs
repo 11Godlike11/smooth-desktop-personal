@@ -344,6 +344,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "general.week",
             "general.calendar",
             "general.second_calendar",
+            "general.china_calendar",
+            "general.holiday_updates",
             "general.replace_taskbar",
             "games.step_aside",
             "tools.own_files",
@@ -557,6 +559,12 @@ fn general(l: &mut List) {
     // The one in use already is no second one.
     let second = Some(cfg.general.second_calendar).filter(|of| *of != cfg.general.calendar).unwrap_or(Calendar::Off);
     l.select(tr("Second calendar"), tr("Such as lunar days, below those of the month"), calendar_name(second), widest, Menu::SecondCalendar);
+    l.pick(
+        tr("Mainland China calendar"),
+        tr("Lunar dates, solar terms and days off with the Gregorian calendar"),
+        picks!(cfg.general.china_calendar, general.china_calendar; tr("Automatic") => ChinaCalendar::Auto, tr("On") => ChinaCalendar::On, tr("Off") => ChinaCalendar::Off),
+    );
+    l.toggle(tr("Update holiday dates daily"), tr("Checks the personal GitHub repository when this calendar is active"), cfg.general.holiday_updates, |c| c.general.holiday_updates ^= true);
     l.section("Windows");
     if !st.installed {
         l.button(tr("Install Smooth"), tr("Copies it to your programs and adds it to Start and to Installed apps"), tr("Install"), Act::Install);
@@ -1476,7 +1484,9 @@ fn feeds(l: &mut List) {
         );
     }
     l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://… or C:\\…ics");
-    l.note(tr("Holidays come the same way: from the .ics address of a calendar with those of your country."));
+    if !st.chinese_calendar() {
+        l.note(tr("Holidays come the same way: from the .ics address of a calendar with those of your country."));
+    }
     l.section(tr("Accounts"));
     l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
     l.section(tr("Electricity meter"));
@@ -1516,6 +1526,9 @@ fn privacy(l: &mut List) {
         picks!(cfg.feeds.remember, feeds.remember; "50" => 50, "150" => 150, "500" => 500),
     );
     l.section(tr("What goes online"));
+    if st.chinese_calendar() && cfg.general.holiday_updates {
+        l.note(&format!("{} · {}", tr("Update holiday dates daily"), tr("Checks the personal GitHub repository when this calendar is active")));
+    }
     l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
     l.note(tr("Lyrics come from lrclib.net, also only if you switch them on. It is told the title and the artist of each song, once."));
     l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));

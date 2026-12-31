@@ -9,6 +9,9 @@
 //! new moon, and the one with the winter solstice is the 11th. When there are 13 from one 11th to the next, the first in which the sun does
 //! not pass a multiple of 30° is a leap month, with the number of the one before. Where moon and sun are follows Meeus, *Astronomical
 //! Algorithms*, chapters 49 and 25.
+#[path = "cn_lunar.rs"]
+pub mod cn_lunar;
+
 use crate::config::Calendar;
 use crate::date::Date;
 
@@ -166,11 +169,14 @@ fn new_moon(k: i64, hours: f64) -> i64 {
 }
 /// In which twelfth of its way, from the spring equinox on, the sun is when a day begins.
 fn sign(day: i64, hours: f64) -> i64 {
+    (longitude(day, hours) / 30.0) as i64
+}
+fn longitude(day: i64, hours: f64) -> f64 {
     let t = (day as f64 - hours / 24.0 + EPOCH - 2_451_545.0) / 36_525.0;
     let anomaly = 357.52911 + 35999.05029 * t - 0.0001537 * t * t;
     let centre = (1.914602 - 0.004817 * t) * sin(anomaly) + (0.019993 - 0.000101 * t) * sin(2.0 * anomaly) + 0.000289 * sin(3.0 * anomaly);
     let place = 280.46646 + 36000.76983 * t + 0.0003032 * t * t + centre - 0.00569 - 0.00478 * sin(125.04 - 1934.136 * t);
-    (place.rem_euclid(360.0) / 30.0) as i64
+    place.rem_euclid(360.0)
 }
 fn sin(degrees: f64) -> f64 {
     degrees.to_radians().sin()

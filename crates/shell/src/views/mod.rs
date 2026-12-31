@@ -1,5 +1,6 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
+mod china;
 pub mod clips;
 pub mod find;
 pub mod home;
