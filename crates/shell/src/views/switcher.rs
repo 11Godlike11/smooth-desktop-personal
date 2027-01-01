@@ -125,7 +125,7 @@ fn desktops(ui: &mut Ui, mut footer: Rect) {
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let n = st.switch.len();
-    let filter = if st.draft(Field::Filter).is_empty() { 0.0 } else { 40.0 };
+    let filter = if st.query(Field::Filter).is_empty() { 0.0 } else { 40.0 };
     if st.overview {
         return overview_size(n, st.desks.all.len(), ctx, filter);
     }
@@ -140,7 +140,7 @@ pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
     let footer = st.overview.then(|| a.cut_bottom(FOOT));
-    let filtered = !st.draft(Field::Filter).is_empty();
+    let filtered = !st.query(Field::Filter).is_empty();
     if filtered {
         let mut f = a.cut_top(34.0);
         a.cut_top(6.0);

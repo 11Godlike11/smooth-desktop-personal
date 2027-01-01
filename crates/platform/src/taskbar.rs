@@ -161,8 +161,24 @@ pub fn run_dialog() -> bool {
 fn data(h: HWND) -> APPBARDATA {
     APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: h, ..Default::default() }
 }
+/// The question goes through our own tray host, which hides the truth from everybody else. This shows it who asks.
+pub const OURSELVES: isize = 0x536D_6F6F;
 fn state() -> u32 {
-    unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) as u32 }
+    let mut d = data(HWND::default());
+    d.lParam = LPARAM(OURSELVES);
+    unsafe { SHAppBarMessage(ABM_GETSTATE, &mut d) as u32 }
+}
+/// A window that is maximised already does not ask by itself whether the taskbar still waits at the edge. To work out its
+/// frame anew it has to.
+pub fn look_again() {
+    let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+    for h in crate::wins::all() {
+        unsafe {
+            if IsZoomed(h).as_bool() {
+                let _ = SetWindowPos(h, None, 0, 0, 0, 0, flags);
+            }
+        }
+    }
 }
 fn set_state(state: u32) {
     if let Some(h) = explorer_bars().first() {
@@ -400,13 +416,14 @@ fn restore_part(h: HWND) -> bool {
 /// Every taskbar that can be seen goes: at once, and see-through as soon as Explorer has answered. One that cannot be made so stays hidden.
 fn clear_all() {
     for h in explorer_bars() {
+        let fresh = unsafe { GetPropW(h, CLEAR).is_invalid() };
         cover_one(h);
         clip(h);
         clear(h);
         for part in parts(h) {
             mask_part(part);
         }
-        if (is_clear(h) || region(h).0 == NULLREGION) && !unsafe { IsWindowVisible(h) }.as_bool() {
+        if fresh && (is_clear(h) || region(h).0 == NULLREGION) && !unsafe { IsWindowVisible(h) }.as_bool() {
             let _ = unsafe { ShowWindowAsync(h, SW_SHOWNA) };
         }
     }
@@ -422,7 +439,7 @@ fn cover_one(h: HWND) -> bool {
     // Either layer can be lost independently. Only retry layers previously applied successfully.
     seen || (!clipped && prop(h, CLIP) != 0) || (!transparent && prop(h, CLEAR) != 0)
 }
-fn alpha(h: HWND) -> Option<u8> {
+pub(crate) fn alpha(h: HWND) -> Option<u8> {
     let (mut a, mut how) = (255, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
     unsafe { GetLayeredWindowAttributes(h, None, Some(&mut a), Some(&mut how)) }.ok()?;
     how.contains(LWA_ALPHA).then_some(a)
@@ -618,10 +635,15 @@ pub fn restore() {
         restored &= solid(h);
         restored &= unclip(h);
     }
-    set_state(t.trim().parse().unwrap_or(ABS_ALWAYSONTOP));
+    let state = t.trim().parse().unwrap_or(ABS_ALWAYSONTOP);
+    set_state(state);
     // Not before Explorer has answered. If it never does, there still is something for the guard to go by.
     if restored {
         let _ = std::fs::remove_file(note());
+    }
+    if state & ABS_AUTOHIDE != 0 {
+        // It hid itself before, too, so the room is the same, but now it does wait at the edge.
+        look_again();
     }
     // Another copy that is still running may have hidden it in the meantime.
     show();
