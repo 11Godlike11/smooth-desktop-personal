@@ -860,7 +860,7 @@ mod tests {
         let mut st = state();
         st.cfg.general.china_calendar = ChinaCalendar::On;
         st.day = Date::new(2027, 2, 6);
-        st.own = vec![smooth_core::store::OwnEvent { title: "Lunch".into(), start: st.day.at(780) }];
+        st.own = vec![smooth_core::store::OwnEvent { title: "Lunch".into(), start: st.day.at(780), all_day: Some(false) }];
         for h in [1080.0, 540.0] {
             let ctx = screen(h);
             let size = month_size(&st, ctx);

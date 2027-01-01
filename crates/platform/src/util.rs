@@ -792,7 +792,8 @@ pub(crate) fn last_input() -> Option<u32> {
 }
 /// Seconds since the last key press or mouse move.
 pub fn idle_seconds() -> u32 {
-    let last = last_input().unwrap_or(0);
+    // Unknown idle time must never authorize an unattended restart.
+    let Some(last) = last_input() else { return 0 };
     unsafe { windows::Win32::System::SystemInformation::GetTickCount() }.wrapping_sub(last) / 1000
 }
 

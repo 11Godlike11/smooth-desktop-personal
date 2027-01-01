@@ -1421,16 +1421,16 @@ mod tests {
         let glass = Glass::new(&easel.gfx, (1920.0, 1080.0)).unwrap();
         let mut page = Page::new(&cx, &glass).unwrap();
         let mut middle = |draw| {
-            page.out.sprites = vec![Sprite { key: "start:".into(), r: rect(10.0, 10.0, 24.0, 24.0), draw, badge: None, magnify: true }];
+            page.out.sprites = vec![Sprite { key: "start:".into(), r: rect(10.0, 10.0, 24.0, 24.0), draw, badge: None, magnify: false }];
             page.sprites(&cx).unwrap();
             let c = page.sprites["start:"].pic.as_ref().unwrap().1.visual.CenterPoint().unwrap();
             (c.X, c.Y)
         };
-        // A picture stands on the edge of the screen.
+        // The personal Start button always keeps the same pivot.
         let picture = || Drawn::Letter("a".into());
-        assert_eq!(middle(picture()), (12.0, 24.0));
-        assert_eq!(middle(Drawn::Mark), (12.0, 12.0));
-        assert_eq!(middle(picture()), (12.0, 24.0));
+        assert_eq!(middle(picture()), (12.0, 12.0));
+        assert_eq!(middle(Drawn::Start(smooth_core::config::StartButton::Smooth)), (12.0, 12.0));
+        assert_eq!(middle(picture()), (12.0, 12.0));
     }
     #[test]
     fn strips_meet_without_sharing_a_pixel() {

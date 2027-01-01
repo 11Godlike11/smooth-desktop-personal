@@ -1380,11 +1380,18 @@ impl State {
     }
     /// The corner of that screen that has a card for the newest notification now.
     pub fn card(&self, monitor: isize) -> Option<Corner> {
+        if self.toast.as_ref()?.until <= Instant::now() {
+            return None;
+        }
+        self.toast_corner(monitor)
+    }
+    // Hover can extend a visible card at its deadline, before the next paint.
+    pub fn toast_corner(&self, monitor: isize) -> Option<Corner> {
         let t = self.toast.as_ref()?;
         // Only app banners respect the app notification switch. Our own
         // reminders, timers and updates must still be reachable.
         let external = matches!(t.to, To::Flash | To::File(_)) || (t.to == To::Sender && (t.note.id != 0 || !t.note.aumid.is_empty() || t.note.tray.is_some()));
-        if !self.tells(monitor) || t.until <= Instant::now() || t.note.asks || (external && !self.cfg.alerts.in_pill) {
+        if !self.tells(monitor) || t.note.asks || (external && !self.cfg.alerts.in_pill) {
             return None;
         }
         Some(match self.cfg.alerts.card {

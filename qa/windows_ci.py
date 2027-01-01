@@ -79,6 +79,8 @@ TESTS = [
     "bar_panels_keep_each_button_in_place",
     "panel_reveal_",
     "notification_card_never_occupies_home",
+    "toast_hover_extends_only_the_visible_card",
+    "the_mark_of_start_turns_around_its_middle_after_a_picture_too",
     "a_card_in_a_corner_is_clear_of_the_bar",
     "bar_panels_keep_each_button_in_place_for_notification_cards",
     "views::note::tests::",
