@@ -414,7 +414,6 @@ pub enum Act {
     Update,
     ColorPicker,
     Quit,
-    RestartExplorer,
 }
 
 #[derive(Clone, Debug, PartialEq)]

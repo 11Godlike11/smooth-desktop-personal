@@ -30,7 +30,7 @@ pub fn radius(w: f32) -> f32 {
 }
 
 fn searching(st: &State) -> bool {
-    !st.draft(Field::Search).trim().is_empty()
+    !st.query(Field::Search).trim().is_empty()
 }
 /// What a result is listed under.
 fn group(h: &Hit) -> &'static str {
@@ -107,7 +107,7 @@ pub fn draw(ui: &mut Ui) {
     ui.p.fill(a.cut_top(k).inset(EDGE * k, 0.0), 0.0, c.line);
     let order = order(&st.results);
     if order.is_empty() {
-        return ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
+        return ui.empty(a, g::SEARCH, tr("Nothing found"), &st.query(Field::Search));
     }
     let more = order.len() > ROWS;
     if !more {
@@ -197,6 +197,9 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
         assert_eq!(size(&st, ctx), (W, FIELD));
+        st.drafts.entry(Field::Search).or_default().set_preedit("pin", 3);
+        assert!(searching(&st));
+        assert_eq!(st.draft(Field::Search), "");
         st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("a"));
         st.results = vec![hit("a", "App"), hit("b", "App"), hit("c", "Web")];
         assert_eq!(size(&st, ctx).1, FIELD + 1.0 + TOP + 2.0 * ROW + 3.0 * HEAD + PAD);

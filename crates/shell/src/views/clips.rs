@@ -51,7 +51,7 @@ pub fn draw(ui: &mut Ui) {
         // The shape of the field it stands next to.
         ui.plate(b, 14.0, c.well);
         ui.p.icon(g::DELETE, b, 16.0, c.dim);
-        let all = st.sort == Sort::All && st.draft(Field::Clips).trim().is_empty();
+        let all = st.sort == Sort::All && st.query(Field::Clips).trim().is_empty();
         let clear = if all { tr("Clear everything") } else { tr("Delete what is shown") };
         // Without words on it, it says them when pointed at.
         ui.spot(b, clear, 14.0, Act::ClipsClear).tip = Some(clear.to_string());

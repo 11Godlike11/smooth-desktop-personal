@@ -429,10 +429,12 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     Cmd::SessionToggleMute(exe) => {
                         // Apply one common target to all sessions for this executable.
                         let mut target = None;
-                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| !exe.is_empty() && c.2 == *exe) {
-                            let muted = *target.get_or_insert_with(|| !s.GetMute().is_ok_and(|m| m.as_bool()));
-                            if s.SetMute(muted, std::ptr::null()).is_ok() {
-                                stepped = Some((exe.clone(), if muted { 0.0 } else { s.GetMasterVolume().unwrap_or(1.0) }));
+                        for dev in render_devices(&e) {
+                            for (_, s, _) in controls(&dev).unwrap_or_default().iter().filter(|c| same_audio_app(&c.2, exe)) {
+                                let muted = *target.get_or_insert_with(|| !s.GetMute().is_ok_and(|m| m.as_bool()));
+                                if s.SetMute(muted, std::ptr::null()).is_ok() {
+                                    stepped = Some((exe.clone(), if muted { 0.0 } else { s.GetMasterVolume().unwrap_or(1.0) }));
+                                }
                             }
                         }
                     }

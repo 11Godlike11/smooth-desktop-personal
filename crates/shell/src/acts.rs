@@ -84,7 +84,6 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::Set(_)
             | Act::Hush(..)
             | Act::Only(_)
-            | Act::RestartExplorer
             | Act::Keyboard(_)
     )
 }
@@ -819,18 +818,6 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
-            Act::RestartExplorer => util::thread("explorer", || {
-                let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
-                pids.dedup();
-                for p in pids {
-                    wins::end(p);
-                }
-                // Windows usually starts it again by itself.
-                std::thread::sleep(Duration::from_secs(3));
-                if taskbar::explorer_bars().is_empty() {
-                    util::run(&util::explorer(), "", false);
-                }
-            }),
         }
         if done {
             self.leave_menu();
