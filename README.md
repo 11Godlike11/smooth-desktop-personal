@@ -59,6 +59,12 @@ Windows 11 x64 自用版 · 1.1.16 · 2027-01-02
 
 [查看剪贴板位置与截图接管设置](https://github.com/11Godlike11/smooth-desktop-personal/blob/main/docs/shortcuts.png)
 
+## 布局和待办
+
+- 在任务栏设置中可加高任务栏、选择滑入起点。横向任务栏解锁并开启“拖动调整胶囊宽度”后，拖动胶囊左右边缘调宽，拖动中间仍可排序。关闭调宽会保留已保存的宽度。
+- 快速搜索支持位置、大小、宽度和显示条数。开始菜单的所有应用可切换紧凑网格。已有的固定分组、文件夹和排序保留。
+- 在主页右击待办可设置重要性、日期和每日或每周重复。按 F2 重命名，手动排序时可在同类待办之间拖动。主页快捷键可在快捷键页选择。
+
 ## 文件预览和触控板
 
 在“设置 → 常规 → 内置桌面工具 → 在文件夹中键入时”选择“筛选文件夹”，即可按文件名中的任意片段筛选当前目录。按 Esc 恢复列表，按 Enter 保留筛选结果。默认仍按前缀定位。用内置文件管理器打开图片或视频时，支持接收目录信息的查看器可以按文件夹排序前后翻页。
@@ -88,6 +94,8 @@ Windows 11 x64 自用版 · 1.1.16 · 2027-01-02
 | Win+Ctrl+D | 新建桌面 |
 | Win+Ctrl+← / → | 切换桌面 |
 | Win+Ctrl+F4 | 关闭当前桌面 |
+| Win+R | 在“设置 → 快捷键”启用“运行窗口”后，可浏览文件、用上下键选择历史、按 Ctrl+Shift+Enter 请求管理员权限。与 Windows 共用运行历史 |
+| Ctrl+Alt+T | 在“设置 → 常规”启用 Smooth Terminal 后打开多标签终端。支持 PowerShell 和命令提示符 |
 | Win+E | WinRust 文件管理器。在文件列表中键入文字，默认按前缀定位，可改为筛选，Backspace 后退，Alt+↑ 返回上级目录，Ctrl+F 搜索 |
 | Ctrl+Shift+Esc | WinRust 任务管理器 |
 | Alt+Space | 快速搜索 |
@@ -101,7 +109,11 @@ Windows 11 x64 自用版 · 1.1.16 · 2027-01-02
 
 要让浏览器等应用也用 WinRust，在“设置 → 常规 → 内置桌面工具”选择内置文件管理器，打开“接管其他应用打开的文件夹”。此选项默认关闭，升级保留原选择。开启后会为常用目录处理“打开文件所在位置”，并尝试接管普通文件夹和磁盘的打开操作。已有自定义打开命令会保留。
 
-有些应用直接启动 Explorer，系统窗口可能先短暂出现。仅在 WinRust 已显示目标目录和指定文件后，才尝试关闭本次新开的单标签窗口。原有窗口、多选、控制面板和打开或保存文件的对话框仍交给 Windows。无法确认结果时保留系统窗口。退出 Smooth 或关闭接管会撤销本程序的临时注册。
+有些应用直接启动 Explorer，系统窗口可能先短暂出现。仅在 WinRust 已显示目标目录和指定文件后，才尝试关闭本次新开的单标签窗口。原有窗口、多选定位、控制面板和另存为对话框仍交给 Windows。无法确认结果时保留系统窗口。退出 Smooth 或关闭接管会撤销本程序的临时注册。
+
+**选择文件和打开文件夹是两个开关。** 在“设置 → 常规 → 内置桌面工具”启用内置文件管理器后，可单独打开“接管文件选择窗口”。此项默认关闭。浏览器等程序打开受支持的系统文件选择窗口时，WinRust 会在原窗口上方打开。按住 Shift 再点“打开”可临时使用系统窗口。自绘对话框、受权限限制的程序和管理员模式下的 Smooth 仍可使用系统选择器。
+
+Windows 11 开启透明效果时，内置文件管理器默认使用玻璃背景。想保留不透明背景，在“设置 → 常规”打开“旧版文件管理器”。预览请选中文件后按空格，悬停不再弹出大图。
 
 在“设置 → 常规”可分别关闭两项内置工具，或选择第三方应用。系统级快捷键在管理员窗口和部分全屏游戏中可能由 Windows 或游戏优先处理。
 
@@ -145,7 +157,7 @@ cargo test --locked -p smooth-shell --bin smooth-desktop views::find::tests
 
 也可在 Linux 上使用 Rust stable 的 `x86_64-pc-windows-gnu` 目标与 MinGW-w64 交叉编译，命令为 `cargo build --locked --release --target x86_64-pc-windows-gnu -p smooth-shell`。交叉编译需配置对应链接器及 windres。区分大小写的主机可在链接器搜索目录为 SDK 导入库 WebView2Loader.dll.lib 提供 libWebView2Loader.dll.a 别名。将输出改名为 SmoothDesktopPersonal.exe，GNU 包需要将锁定依赖 webview2-com-sys 的 x64/WebView2Loader.dll 放在可执行文件旁。
 
-- 基于 [laroping/smooth-desktop 1.0.5](https://github.com/laroping/smooth-desktop/tree/9b5fa6a324064f4b096a4f945b89af17038768d1)，上游整合审查至 [Smooth Desktop 1.0.13](https://github.com/laroping/smooth-desktop/tree/efadc1f2482797221ba54bb15980132a3586c8c4)，修改日期 2027-01-02。
+- 基于 [laroping/smooth-desktop 1.0.5](https://github.com/laroping/smooth-desktop/tree/9b5fa6a324064f4b096a4f945b89af17038768d1)，上游整合审查至 [Smooth Desktop 1.0.14](https://github.com/laroping/smooth-desktop/tree/accaff625bbb0da66c5f217205623d8aa508cb66)，修改日期 2027-01-02。
 - 桌面栏及核心同步到 [fursonek/smooth 0.7.2](https://github.com/fursonek/smooth/tree/ab01cff09f4b0603bb0640538bc5282001fb2d7b)，保留 WinRust 工具集成和自用改动。项目沿用 [GPL 3.0](LICENSE)。
 - 文件管理器、任务管理器及共用模块源自 [WinRust](https://github.com/HuhDept/WinRust)，© 2026 Lemxy，修改后继续保留 [MIT 和 Apache-2.0 许可](licenses/winrust/)。
 - WebView2Loader.dll 为 Microsoft WebView2 SDK 的 x64 加载器。网页和 PDF 预览还需系统中的 WebView2 Runtime。

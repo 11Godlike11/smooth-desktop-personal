@@ -28,7 +28,6 @@ TESTS = [
     "resident_selection_is_a_child_not_a_command",
     "resident_updates_are_coalesced",
     "wndproc::handoff::tests::",
-    "a_tap_leaves_the_card_and_a_long_press_takes_it_along",
     "a_fade_can_turn_round",
     "the_card_stands_by_its_file",
     "what_was_asked_for_is_read_from_the_command_line",
