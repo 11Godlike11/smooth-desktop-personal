@@ -473,7 +473,7 @@ impl App {
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
-        win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
+        win::pointer(if spot.as_ref().is_some_and(|s| s.role == Role::Field) { win::Pointer::Text } else { win::Pointer::Arrow });
         // Pointing chooses in the switcher only after the cursor has moved.
         if self.panel() == Some(&What::Switcher) && self.switch_cursor.is_none() {
             let over = spot.as_ref().and_then(|s| window_of(&s.act));
@@ -2046,6 +2046,7 @@ impl App {
                 }
             }
             Key::Search => toggle(self, What::Start, false),
+            Key::Terminal => self.act(Act::Terminal(false), self.keyboard()),
             Key::Find => toggle(self, What::Find, false),
             Key::Files => self.act(Act::Url(util::explorer()), self.keyboard()),
             Key::Tasks => self.act(Act::Url(util::system("taskmgr.exe")), self.keyboard()),

@@ -19,6 +19,43 @@ macro_rules! choice {
 }
 
 choice!(
+    /// Where the quick search appears.
+    FindAt { Upper, Middle, Top, Bottom, Left, Right, Pointer }
+);
+choice!(FindSize { Normal, Small, Large, Larger, Huge });
+choice!(FindWidth { Normal, Narrow, Wide });
+choice!(
+    /// The order of the to-dos.
+    TodoSort { Own, Name, Date }
+);
+choice!(Repeat { Never, Daily, Weekly });
+choice!(
+    /// Where the bar starts to come in from behind its edge, and where it leaves last. Left and right are the top and the bottom
+    /// of an upright one.
+    ComesFrom { Auto, Middle, Left, Right, Pointer }
+);
+
+impl FindSize {
+    pub fn factor(self) -> f32 {
+        match self {
+            FindSize::Small => 0.85,
+            FindSize::Normal => 1.0,
+            FindSize::Large => 1.25,
+            FindSize::Larger => 1.5,
+            FindSize::Huge => 1.8,
+        }
+    }
+}
+impl FindWidth {
+    pub fn factor(self) -> f32 {
+        match self {
+            FindWidth::Narrow => 0.8,
+            FindWidth::Normal => 1.0,
+            FindWidth::Wide => 1.35,
+        }
+    }
+}
+choice!(
     /// Clipboard placement is independent of other widgets. Pill follows the bar's original policy.
     ClipsAt { Caret, Pointer, Middle, Pill }
 );
@@ -439,6 +476,10 @@ fn percent<'a, D: serde::Deserializer<'a>>(d: D) -> Result<f32, D::Error> {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
+    pub terminal: bool,
+    pub run_window: bool,
+    pub choose_files: Option<bool>,
+    pub same_share: bool,
     /// `auto`, or the code of one of the languages in `i18n`.
     pub language: String,
     pub name: String,
@@ -492,6 +533,7 @@ pub struct Switcher {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Look {
+    pub old_files: bool,
     pub theme: Theme,
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
@@ -515,6 +557,10 @@ pub struct Look {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
+    pub extra_height: u8,
+    pub widen: bool,
+    pub widths: BTreeMap<Island, u16>,
+    pub comes_from: ComesFrom,
     pub edge: Edge,
     /// The islands in the middle, and those at the two ends of the screen, each from left to right. None is there twice.
     pub order: Vec<Island>,
@@ -635,6 +681,18 @@ pub struct OnScreen {
 }
 
 impl Bar {
+    pub const HEIGHT_MAX: u8 = 24;
+    pub const WIDER_MAX: f32 = 320.0;
+    /// How much wider an island is than what is in it. An upright bar is as wide as it is.
+    pub fn wider(&self, i: Island) -> f32 {
+        if !self.widen || self.edge.upright() { 0.0 } else { self.widths.get(&i).map_or(0.0, |w| f32::from(*w).min(Self::WIDER_MAX)) }
+    }
+    pub fn set_wider(&mut self, i: Island, by: f32) {
+        match by.clamp(0.0, Self::WIDER_MAX).round() as u16 {
+            0 => self.widths.remove(&i),
+            w => self.widths.insert(i, w),
+        };
+    }
     pub const ALL_DRIVES: &'static str = "all";
     /// The drives the disk island is about. One that is not there may come back; until then it is the first.
     pub fn drives<'a, T>(&self, all: &'a [T], letter: impl Fn(&T) -> char) -> &'a [T] {
@@ -1045,6 +1103,7 @@ impl QuickCfg {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Home {
+    pub todo_sort: TodoSort,
     pub media: bool,
     /// The pill shows a new song for a moment, whatever else it has to say.
     pub new_songs: bool,
@@ -1076,6 +1135,10 @@ pub struct WeatherCfg {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SearchCfg {
+    pub position: FindAt,
+    pub width: FindWidth,
+    pub size: FindSize,
+    pub rows: u8,
     pub engine: Engine,
     /// The address of a search of one's own, with `%s` in it.
     pub own: String,
@@ -1207,6 +1270,10 @@ impl General {
 impl Default for General {
     fn default() -> Self {
         Self {
+            terminal: false,
+            run_window: false,
+            choose_files: None,
+            same_share: false,
             language: crate::i18n::AUTO.into(),
             name: String::new(),
             size: 100.0,
@@ -1235,6 +1302,7 @@ impl Default for General {
 impl Default for Look {
     fn default() -> Self {
         Self {
+            old_files: false,
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
@@ -1338,6 +1406,10 @@ impl Default for QuickCfg {
 impl Default for Status {
     fn default() -> Self {
         Self {
+            extra_height: 0,
+            widen: false,
+            widths: BTreeMap::new(),
+            comes_from: ComesFrom::Auto,
             seconds: false,
             date: DateShows::Day,
             two_lines: false,
@@ -1364,6 +1436,7 @@ impl Default for PillCfg {
 impl Default for Home {
     fn default() -> Self {
         Self {
+            todo_sort: TodoSort::Own,
             media: true,
             new_songs: false,
             timer: true,
@@ -1387,6 +1460,10 @@ impl Default for WeatherCfg {
 impl Default for SearchCfg {
     fn default() -> Self {
         Self {
+            position: FindAt::Upper,
+            width: FindWidth::Normal,
+            size: FindSize::Normal,
+            rows: 7,
             engine: Engine::Google,
             own: String::new(),
             files: true,
@@ -1576,6 +1653,8 @@ impl Config {
         if !Calendar::MAIN.contains(&self.general.calendar) {
             self.general.calendar = Calendar::Gregorian;
         }
+        self.bar.extra_height = self.bar.extra_height.min(Bar::HEIGHT_MAX);
+        self.search.rows = self.search.rows.clamp(3, 10);
         let size = &mut self.general.size;
         *size = if size.is_finite() { size.clamp(General::SIZE_MIN, General::SIZE_MAX).round() } else { 100.0 };
         self.bar.repair();

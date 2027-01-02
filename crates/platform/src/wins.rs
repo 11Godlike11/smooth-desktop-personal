@@ -900,6 +900,9 @@ pub fn desktop_shown(q: Rect) -> bool {
 }
 
 /// The monitor a window covers completely, taskbar area included.
+pub fn zoomed(h: isize) -> bool {
+    unsafe { IsZoomed(hwnd(h)) }.as_bool()
+}
 pub fn fullscreen(h: isize) -> Option<isize> {
     unsafe {
         let w = hwnd(h);
@@ -1027,6 +1030,12 @@ pub fn fills(h: isize, monitor: isize) -> bool {
         let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         IsZoomed(w).as_bool() || GetMonitorInfoW(m, &mut i).as_bool() && seen(w).is_some_and(|r| covers(r, i.rcWork))
     }
+}
+/// Is there anything to be seen of this window?
+pub fn seen_window(h: isize) -> bool {
+    let w = hwnd(h);
+    let mut r = RECT::default();
+    unsafe { IsWindowVisible(w).as_bool() && !cloaked(w) && GetWindowRect(w, &mut r).is_ok() && r.right > r.left && r.bottom > r.top }
 }
 fn is_shell_overlay(class: &str, exe: &str) -> bool {
     if matches!(class, "MultitaskingViewFrame" | "XamlExplorerHostIslandWindow" | "ForegroundStaging") {

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod acts;
 mod app;
+mod choose;
 mod ask;
 mod clips;
 mod drop;
@@ -52,7 +53,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
     let first = arg(0);
-    if let Some(part) = [parts::FILES, parts::TASKS].into_iter().find(|p| *p == first) {
+    if let Some(part) = [parts::FILES, parts::TASKS, parts::TERMINAL].into_iter().find(|p| *p == first) {
         return parts::be(part);
     }
     if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version") {

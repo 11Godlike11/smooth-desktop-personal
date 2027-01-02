@@ -144,7 +144,7 @@ thread_local! {
     /// Asked once, until a setting of Windows changes.
     static LINES: Cell<Option<u32>> = const { Cell::new(None) };
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
-    static TEXT_CURSOR: Cell<bool> = const { Cell::new(false) };
+    static POINTER: Cell<Pointer> = const { Cell::new(Pointer::Arrow) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
@@ -195,11 +195,26 @@ fn finger(w: WPARAM) -> bool {
     let mut t = POINTER_INPUT_TYPE::default();
     unsafe { GetPointerType((w.0 & 0xffff) as u32, &mut t).is_ok() && t == PT_TOUCH }
 }
-/// The pointer over text: a text cursor.
-pub fn text_cursor(on: bool) {
-    if TEXT_CURSOR.replace(on) != on {
+/// What the pointer looks like over text, and over the end of an island that can be drawn wider.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Pointer {
+    Arrow,
+    Text,
+    Wider,
+}
+impl Pointer {
+    fn shape(self) -> PCWSTR {
+        match self {
+            Pointer::Arrow => IDC_ARROW,
+            Pointer::Text => IDC_IBEAM,
+            Pointer::Wider => IDC_SIZEWE,
+        }
+    }
+}
+pub fn pointer(to: Pointer) {
+    if POINTER.replace(to) != to {
         unsafe {
-            if let Ok(c) = LoadCursorW(None, if on { IDC_IBEAM } else { IDC_ARROW }) {
+            if let Ok(c) = LoadCursorW(None, to.shape()) {
                 SetCursor(Some(c));
             }
         }
@@ -264,7 +279,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Wheel(me, Wheel::new((w.0 >> 16) as i16 as i32), x, y));
             }
             WM_SETCURSOR => {
-                if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {
+                if let Ok(c) = LoadCursorW(None, POINTER.get().shape()) {
                     SetCursor(Some(c));
                 }
                 return LRESULT(1);

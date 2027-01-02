@@ -26,6 +26,7 @@ pub enum Key {
     Files,
     Tasks,
     Find,
+    Terminal,
     /// Win+Tab toggles a persistent overview. Releasing Win does not accept a window.
     TaskView,
     /// Plain Win+D while we own the taskbar. Ctrl+Win+D still creates a Windows desktop.
@@ -71,6 +72,7 @@ pub static SEARCH: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
 pub static FILES: AtomicBool = AtomicBool::new(false);
 pub static TASKS: AtomicBool = AtomicBool::new(false);
+pub static TERMINAL: AtomicBool = AtomicBool::new(false);
 pub static FIND: AtomicBool = AtomicBool::new(false);
 pub static TASK_VIEW: AtomicBool = AtomicBool::new(false);
 pub static SHOW_DESKTOP: AtomicBool = AtomicBool::new(false);
@@ -181,6 +183,7 @@ struct On {
     files: bool,
     tasks: bool,
     find: bool,
+    terminal: bool,
     task_view: bool,
     show_desktop: bool,
     switching: bool,
@@ -408,6 +411,10 @@ impl Machine {
                 return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Win) };
             }
         }
+        if on.terminal && v == VK_T && self.alt && ctrl && !self.win && !self.shift && !on.switching && !self.down[VK_RMENU.0 as usize] {
+            self.alt_kept |= down;
+            return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Terminal) };
+        }
         // AltGr+Space produces a character on some layouts. Leave it and an active Alt+Tab session alone.
         if on.find && v == VK_SPACE && self.alt && !on.switching && !self.win && !self.shift && !ctrl && !self.down[VK_RMENU.0 as usize] {
             self.alt_kept |= down;
@@ -630,6 +637,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     notes: NOTES.load(Relaxed),
                     files: FILES.load(Relaxed),
                     tasks: TASKS.load(Relaxed),
+                    terminal: TERMINAL.load(Relaxed),
                     find: FIND.load(Relaxed),
                     task_view: TASK_VIEW.load(Relaxed),
                     show_desktop: SHOW_DESKTOP.load(Relaxed),
@@ -793,6 +801,7 @@ mod tests {
         files: false,
         tasks: false,
         find: false,
+        terminal: false,
         task_view: false,
         show_desktop: false,
         switching: false,

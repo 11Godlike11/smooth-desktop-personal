@@ -10,7 +10,7 @@ use std::cmp::Ordering;
 
 pub const GAP: f32 = 8.0;
 /// How far panels stay from the edges of the screen at least.
-const MARGIN: f32 = 8.0;
+pub const MARGIN: f32 = 8.0;
 /// How far the windows stay from the bar. One that is right at the edge of the screen touches them too.
 fn air(st: &State) -> f32 {
     st.cfg.bar.distance.min(4.0)

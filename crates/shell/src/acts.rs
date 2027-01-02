@@ -697,6 +697,11 @@ impl App {
                 }
             }
             Act::RunDialog => self.run_dialog(),
+            Act::Terminal(false) if self.st.cfg.general.terminal => {
+                self.expect();
+                self.close(false);
+                util::thread("terminal", crate::parts::terminal);
+            }
             Act::Terminal(admin) => {
                 self.expect();
                 self.close(false);
@@ -1071,7 +1076,7 @@ impl App {
                 let day = e.day;
                 match (f, e.minutes) {
                     (Field::Todo, None) => {
-                        self.st.todos.push(Todo { text: e.title, done: false, day });
+                        self.st.todos.push(Todo::new(e.title, day));
                         self.todos_changed();
                     }
                     (_, m) => {

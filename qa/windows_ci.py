@@ -15,16 +15,22 @@ EXE = "SmoothDesktopPersonal.exe"
 MARKER = Path("release/version.txt")
 STABLE = re.compile(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 TESTS = [
+    "keys_as_xterm_sends_them",
+    "it_runs_there_and_then_rests",
+    "a_blur_keeps_what_is_even_and_spreads_what_is_not",
+    "the_list_has_round_corners_glass_and_a_shadow",
+    "what_the_window_of_windows_says_is_understood",
+    "ran::tests::",
     "folders::tests::",
     "native_window_waits_for_a_verified_unchanged_destination",
     "winrust_tools_reveal_in_the_selected_manager",
     "resident_selection_is_a_child_not_a_command",
     "resident_updates_are_coalesced",
     "wndproc::handoff::tests::",
-    "it_is_gone_at_once_without_animations",
+    "a_tap_leaves_the_card_and_a_long_press_takes_it_along",
     "a_fade_can_turn_round",
-    "popup_stays_in_the_work_area",
-    "stale_preview_requests_are_skipped",
+    "the_card_stands_by_its_file",
+    "what_was_asked_for_is_read_from_the_command_line",
     "store_fallback_respects_cancellation_and_paths",
     "filters_reach_the_windows_index",
     "everything_scopes_keep_queries_literal",
@@ -189,7 +195,7 @@ def check_windows():
     # Compile the combined feature set once. Test matching is verified to catch a renamed filter.
     args = ["cargo", "test", "--locked", "-p", "smooth-platform", "-p", "smooth-compose",
             "-p", "rust-explorer", "-p", "winrust-picker", "-p", "rtaskmgr-win32",
-            "-p", "smooth-shell", "--lib", "--bins", "--", "--color", "never", *TESTS]
+            "-p", "smooth-terminal", "-p", "smooth-shell", "--lib", "--bins", "--", "--color", "never", *TESTS]
     result = subprocess.run(args, stdout=subprocess.PIPE, encoding="utf-8", errors="replace")
     print(result.stdout, flush=True)
     result.check_returncode()

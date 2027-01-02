@@ -506,20 +506,26 @@ impl Glass {
     }
     /// Fade and scale in from the point nearest its owner.
     pub fn pop_in(&self, from: (f32, f32), time: Duration) -> Result<()> {
+        self.pop_in_by(from, time, 0.93)
+    }
+    pub fn pop_in_by(&self, from: (f32, f32), time: Duration, small: f32) -> Result<()> {
         self.show()?;
         if time.is_zero() {
             return Ok(());
         }
         self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0.0 })?;
         fade(&self.root, Some(0.0), 1.0, time, Duration::ZERO)?;
-        zoom(&self.root, Some(0.93), 1.0, time)
+        zoom(&self.root, Some(small), 1.0, time)
     }
     pub fn pop_out(&self, time: Duration) -> Result<()> {
+        self.pop_out_by(time, 0.96)
+    }
+    pub fn pop_out_by(&self, time: Duration, small: f32) -> Result<()> {
         if time.is_zero() || !self.visible() {
             return self.hide();
         }
         self.fade_out(time)?;
-        zoom(&self.root, None, 0.96, time)
+        zoom(&self.root, None, small, time)
     }
     /// Appear in place. On its way out it turns around where it is.
     pub fn fade_in(&self, time: Duration) -> Result<()> {

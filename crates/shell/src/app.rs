@@ -2643,6 +2643,8 @@ impl App {
         let tools = &self.st.cfg.tools;
         keys::FILES.store(on && tools.take_files(), Relaxed);
         keys::TASKS.store(on && tools.take_tasks(), Relaxed);
+        keys::TERMINAL.store(on && g.terminal, Relaxed);
+        crate::choose::watch(on && !self.run.hands_off && tools.own_files && tools.chosen(smooth_core::config::Tool::Files).is_none() && g.choose_files.unwrap_or(false));
         keys::FIND.store(on && g.find_key, Relaxed);
         keys::CLIPS.store(on && clips, Relaxed);
         let snip = on && !self.run.hands_off;
@@ -2652,7 +2654,7 @@ impl App {
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
-        if overview || win_only || alt_tab || snip && (g.snip_key || g.print_screen) || on && (g.win_key || g.media_keys || clips || locks || g.find_key || tools.take_files() || tools.take_tasks()) {
+        if overview || win_only || alt_tab || snip && (g.snip_key || g.print_screen) || on && (g.win_key || g.media_keys || clips || locks || g.terminal || g.find_key || tools.take_files() || tools.take_tasks()) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -4190,7 +4192,7 @@ impl App {
             let g = &c.general;
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
             let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key, g.find_key, g.touchpad_gestures, g.snip_key, g.print_screen);
-            (hides, g.replace_taskbar, keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
+            (hides, g.replace_taskbar, (keys, g.terminal, g.choose_files, g.run_window), c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
         };
         if g(&was) != g(&now) || was.tools != now.tools {
             self.take_over();

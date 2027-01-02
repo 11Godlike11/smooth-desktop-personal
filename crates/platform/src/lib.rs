@@ -32,6 +32,7 @@ pub mod ocr;
 pub mod opencode;
 pub mod place;
 pub mod power;
+pub mod ran;
 pub mod privacy;
 pub mod sqlite;
 pub mod stats;

@@ -582,6 +582,8 @@ fn general(l: &mut List) {
     l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
     l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
     l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+    l.toggle(crate::parts::TERMINAL_NAME, tr("Tabs of PowerShell and Command Prompt, among the apps and with Ctrl+Alt+T"), cfg.general.terminal, |c| c.general.terminal ^= true);
+    l.toggle(tr("Old file manager"), tr("Solid, as before version 1.0.14. The terminal, too"), cfg.look.old_files, |c| c.look.old_files ^= true);
     stand_ins(l);
 }
 
@@ -592,6 +594,8 @@ fn stand_ins(l: &mut List) {
     if tools.chosen(Tool::Files).is_none() {
         l.toggle(tr("File manager"), "Win + E", tools.own_files, |c| c.tools.own_files ^= true);
         if tools.own_files {
+            let choose = l.ui.st.cfg.general.choose_files.unwrap_or(false);
+            l.toggle(tr("Choose files with it"), tr("Instead of the window of Windows, in browsers and other programs, too"), choose, if choose { |c| c.general.choose_files = Some(false) } else { |c| c.general.choose_files = Some(true) });
             use crate::parts::Space;
             l.pick(tr("Typing in a folder"), "", picks!(tools.typing_filters, tools.typing_filters; tr("Jumps to the name") => false, tr("Filters the folder") => true));
             let now = crate::parts::space();
