@@ -341,6 +341,10 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::General => &[
             "general.language",
             "general.size",
+            "general.terminal",
+            "general.choose_files",
+            "general.same_share",
+            "look.old_files",
             "general.clock",
             "general.week",
             "general.calendar",
@@ -392,6 +396,10 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.locked",
             "bar.locked_at",
             "bar.same_height",
+            "bar.extra_height",
+            "bar.comes_from",
+            "bar.widen",
+            "bar.widths",
             "bar.scrolling",
         ],
         Page::Islands => &[
@@ -462,6 +470,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.timer",
             "home.stash",
             "home.todo",
+            "home.todo_sort",
             "home.notifications",
             "home.calendar",
             "home.focus_minutes",
@@ -473,6 +482,10 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Quick => &["quick.tiles", "quick.percent", "quick.all_screens", "quick.chime", "quick.drives"],
         Page::Search => &[
             "search.engine",
+            "search.rows",
+            "search.width",
+            "search.size",
+            "search.position",
             "search.files",
             "search.everything",
             "search.windows_start",
@@ -504,7 +517,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.shots",
             "alerts.downloads",
         ],
-        Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.clips_at", "general.snip_key", "general.print_screen", "general.search_key", "general.find_key", "general.touchpad_gestures", "switcher.same_app"],
+        Page::Keys => &["general.home_key", "general.run_window", "general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.clips_at", "general.snip_key", "general.print_screen", "general.search_key", "general.find_key", "general.touchpad_gestures", "switcher.same_app"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
@@ -595,8 +608,8 @@ fn stand_ins(l: &mut List) {
     if tools.chosen(Tool::Files).is_none() {
         l.toggle(tr("File manager"), "Win + E", tools.own_files, |c| c.tools.own_files ^= true);
         if tools.own_files {
-            let choose = l.ui.st.cfg.general.choose_files.unwrap_or(false);
-            l.toggle(tr("Choose files with it"), tr("Instead of the window of Windows, in browsers and other programs, too"), choose, if choose { |c| c.general.choose_files = Some(false) } else { |c| c.general.choose_files = Some(true) });
+            let choose = l.ui.st.cfg.general.choose_files;
+            l.toggle(tr("Choose files with it"), tr("Instead of the window of Windows, in browsers and other programs, too"), choose, |c| c.general.choose_files ^= true);
             use crate::parts::Space;
             l.pick(tr("Typing in a folder"), "", picks!(tools.typing_filters, tools.typing_filters; tr("Jumps to the name") => false, tr("Filters the folder") => true));
             let now = crate::parts::space();

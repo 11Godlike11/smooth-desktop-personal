@@ -489,7 +489,7 @@ pub struct General {
     pub terminal: bool,
     pub run_window: bool,
     pub home_key: u8,
-    pub choose_files: Option<bool>,
+    pub choose_files: bool,
     pub same_share: bool,
     /// `auto`, or the code of one of the languages in `i18n`.
     pub language: String,
@@ -1284,7 +1284,7 @@ impl Default for General {
             terminal: false,
             run_window: false,
             home_key: 0,
-            choose_files: None,
+            choose_files: false,
             same_share: false,
             language: crate::i18n::AUTO.into(),
             name: String::new(),
@@ -1776,6 +1776,26 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn personal_desktop_controls_round_trip_and_opt_in_independently() {
+        let mut c = Config::parse("[tools]\nown_files=true\n[bar]\nextra_height=120\n[search]\nrows=80");
+        assert!(c.tools.own_files);
+        assert!(!c.general.choose_files && !c.general.terminal && !c.general.run_window);
+        assert_eq!((c.bar.extra_height, c.search.rows), (Bar::HEIGHT_MAX, 10));
+        c.bar.set_wider(Island::Cpu, 9000.0);
+        assert_eq!(c.bar.wider(Island::Cpu), 0.0);
+        c.bar.widen = true;
+        assert_eq!(c.bar.wider(Island::Cpu), Bar::WIDER_MAX);
+        c.general.choose_files = true;
+        c.general.terminal = true;
+        c.search.apps_as = AppsAs::Compact;
+        c.search.position = FindAt::Pointer;
+        c.home.todo_sort = TodoSort::Date;
+        assert_eq!(Config::parse(&c.text().unwrap()), c);
+        let reset = c.reset(&["general.choose_files", "bar.widths"]);
+        assert!(!reset.general.choose_files && reset.general.terminal && reset.tools.own_files);
+        assert_eq!(reset.bar.wider(Island::Cpu), 0.0);
+    }
     #[test]
     fn folder_filter_and_hover_preserve_old_settings() {
         let old = Config::parse("[tools]\nown_files = true\n[bar]\nlabels = false");

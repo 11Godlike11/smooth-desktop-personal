@@ -336,7 +336,7 @@ pub fn write_crop(owner: isize, source: &[u8], stride: usize, w: u32, h: u32) ->
             ptr.cast::<BITMAPINFOHEADER>().write_unaligned(header);
             crop_rows(std::slice::from_raw_parts_mut(ptr.add(40), len), source, stride, width);
             let _ = GlobalUnlock(g);
-            if let Some(_open) = Open::within(owner, 100) {
+            if let Some(_open) = Open::within(owner, 300) {
                 if EmptyClipboard().is_ok() && SetClipboardData(CF_DIB.0 as u32, Some(HANDLE(g.0))).is_ok() {
                     CAPTURE.store(GetClipboardSequenceNumber(), Ordering::Release);
                     return true;

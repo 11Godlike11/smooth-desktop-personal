@@ -271,6 +271,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
     }
 }
 
+/// Is the button that selects held down? Asked of the mouse itself, whatever windows were told.
+fn pressed() -> bool {
+    unsafe { GetAsyncKeyState(if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON } as i32) < 0 }
+}
+/// Ends the selection when its button is up, though nobody said so.
+const LOOK: usize = 2;
+
 // Return false only for setup failure. Cancellation and focus loss must never
 // start a second capture tool or replace the user's clipboard.
 unsafe fn run(mut bar: Toolbar) -> bool {
@@ -326,13 +333,14 @@ unsafe fn run(mut bar: Toolbar) -> bool {
                 point();
                 let intro = std::time::Instant::now();
                 let mut origin = None;
+                let mut held = false;
                 let mut last = RECT::default();
                 let mut hover = 0;
                 handled = ready && SetTimer(hwnd, 1, 250, None) != 0 && GetForegroundWindow() == hwnd;
                 let mut msg = MSG::default();
                 let mut escaped = false;
                 let chosen = loop {
-                    if !handled || GetMessageW(&mut msg, null_mut(), 0, 0) <= 0 || GetForegroundWindow() != hwnd {
+                    if !handled || GetMessageW(&mut msg, null_mut(), 0, 0) <= 0 || (origin.is_none() && GetForegroundWindow() != hwnd) {
                         break None;
                     }
                     if msg.hwnd != hwnd {
@@ -340,6 +348,23 @@ unsafe fn run(mut bar: Toolbar) -> bool {
                         continue;
                     }
                     match msg.message {
+                        WM_TIMER if msg.wParam == LOOK => {
+                            let Some(a) = origin else { continue };
+                            if GetAsyncKeyState(VK_ESCAPE as i32) < 0 { escaped = true; break None; }
+                            let down = pressed();
+                            if !down && !held { break None; }
+                            let mut p = POINT::default();
+                            if GetCursorPos(&mut p) == 0 { break None; }
+                            let r = selection(a, ((p.x - x).clamp(0, w), (p.y - y).clamp(0, h)));
+                            if !down {
+                                break (r.right > r.left && r.bottom > r.top).then_some(r);
+                            }
+                            held = true;
+                            if (r.left, r.top, r.right, r.bottom) != (last.left, last.top, last.right, last.bottom) {
+                                let _ = sheet.select(r);
+                                last = r;
+                            }
+                        }
                         WM_TIMER if intro.elapsed().as_secs() < 90 => continue,
                         WM_TIMER | WM_RBUTTONDOWN | WM_CLOSE => break None,
                         WM_KEYDOWN if msg.wParam == VK_ESCAPE as usize => { escaped = true; break None; }
@@ -368,6 +393,8 @@ unsafe fn run(mut bar: Toolbar) -> bool {
                                     _ => {}
                                 }
                                 origin = Some(pos);
+                                held = pressed();
+                                SetTimer(hwnd, LOOK, 60, None);
                                 BUTTONS.set(None);
                                 SetCapture(hwnd);
                                 let _ = sheet.bar.SetIsVisible(false);
@@ -392,6 +419,7 @@ unsafe fn run(mut bar: Toolbar) -> bool {
                         }
                     }
                 };
+                KillTimer(hwnd, LOOK);
                 KillTimer(hwnd, 1);
                 ReleaseCapture();
                 ReleaseDC(hwnd, dc);
@@ -403,7 +431,7 @@ unsafe fn run(mut bar: Toolbar) -> bool {
                         std::thread::sleep(std::time::Duration::from_millis(8));
                     }
                 }
-                if GetForegroundWindow() == hwnd && !previous.is_null() && IsWindowVisible(previous) != 0 {
+                if GetForegroundWindow() == hwnd && !previous.is_null() && IsWindowVisible(previous) != 0 && IsIconic(previous) == 0 {
                     SetForegroundWindow(previous);
                 }
                 ShowWindow(over, SW_HIDE);

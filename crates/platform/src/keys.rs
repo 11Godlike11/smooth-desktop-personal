@@ -976,6 +976,21 @@ mod tests {
         }
     }
     #[test]
+    fn optional_tools_leave_altgr_and_virtual_desktop_keys_alone() {
+        let on = On { terminal: true, run: true, home_key: 1, task_view: true, show_desktop: true, ..DESKTOP };
+        let actions = |keys: &[u16]| run(&mut Machine::default(), &on, &chord(keys)).into_iter().filter_map(|v| v.key).collect::<Vec<_>>();
+        assert_eq!(actions(&[LWIN, VK_R.0]), [Key::Run]);
+        assert_eq!(actions(&[VK_LCONTROL.0, ALT, VK_T.0]), [Key::Terminal]);
+        assert_eq!(actions(&[VK_LCONTROL.0, ALT, VK_H.0]), [Key::Home]);
+        for k in [VK_T.0, VK_H.0] {
+            assert!(actions(&[VK_LCONTROL.0, VK_RMENU.0, k]).is_empty());
+        }
+        for k in [VK_D.0, VK_LEFT.0, VK_RIGHT.0, VK_F4.0, VK_R.0] {
+            assert!(actions(&[LWIN, VK_LCONTROL.0, k]).is_empty());
+        }
+        assert_eq!(actions(&[LWIN, TAB]), [Key::TaskView]);
+    }
+    #[test]
     fn desktop_shortcuts_do_not_steal_other_bindings_or_altgr() {
         for k in [
             &[VK_LCONTROL.0, VK_RMENU.0, VK_SPACE.0][..],

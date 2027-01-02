@@ -2654,7 +2654,7 @@ impl App {
         keys::HOME_KEY.store(if on { g.home_key } else { 0 }, Relaxed);
         keys::RUN.store(on && !self.run.hands_off && g.run_window, Relaxed);
         keys::TERMINAL.store(on && g.terminal, Relaxed);
-        crate::choose::watch(on && !self.run.hands_off && tools.own_files && tools.chosen(smooth_core::config::Tool::Files).is_none() && g.choose_files.unwrap_or(false));
+        crate::choose::watch(on && !self.run.hands_off && tools.own_files && tools.chosen(smooth_core::config::Tool::Files).is_none() && g.choose_files);
         keys::FIND.store(on && g.find_key, Relaxed);
         keys::CLIPS.store(on && clips, Relaxed);
         let snip = on && !self.run.hands_off;
@@ -4298,7 +4298,7 @@ impl App {
             self.after(Tick::Limits, 0);
         }
         if was.general.terminal != now.general.terminal {
-            self.refresh_apps();
+            self.apps_changed(0);
         }
         if now.general.updates != was.general.updates {
             self.cancel(Tick::Update);

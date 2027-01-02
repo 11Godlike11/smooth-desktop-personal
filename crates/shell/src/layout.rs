@@ -395,6 +395,21 @@ mod tests {
         a.x >= b.right() || b.x >= a.right() || a.y >= b.bottom() || b.y >= a.bottom()
     }
     #[test]
+    fn run_and_search_avoid_the_bar_on_every_edge() {
+        let (ctx, mut st) = screen(1200.0, 780.0);
+        for edge in [Edge::Left, Edge::Top, Edge::Right, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            st.cfg.bar.extra_height = 24;
+            let r = run_corner(&st, ctx, (400.0, 366.0));
+            assert!(on_screen(ctx, r) && edge.seat((ctx.w, ctx.h), r).off >= strip(&st));
+            for &pos in FindAt::ALL {
+                st.cfg.search.position = pos;
+                let r = find(&st, ctx, rect(1199.0, 779.0, 1.0, 1.0), (580.0, 400.0), 440.0);
+                assert!(on_screen(ctx, r) && edge.seat((ctx.w, ctx.h), r).off >= strip(&st));
+            }
+        }
+    }
+    #[test]
     fn quick_search_keeps_its_line_in_place() {
         let ctx = screen(1920.0, 1080.0).0;
         let (line, list) = (upper(ctx, (680.0, 60.0)), upper(ctx, (680.0, 520.0)));

@@ -1,5 +1,5 @@
 //! Our file manager where a file is to be chosen: for the Run window and the settings, and in the place of the window of
-//! Windows that other programs open. That one stays there unseen. It is told what was chosen, and answers its program itself.
+//! Windows that other programs open. The original remains available underneath. It is told what was chosen, and answers its program itself.
 use smooth_core::i18n::tr;
 use smooth_platform::{util, wins};
 use std::io::Read;
@@ -26,6 +26,9 @@ pub struct Ask<'a> {
 
 /// Blocks until it was answered. None: the file manager did not start. Nothing in it: it was closed.
 pub fn ask(a: &Ask) -> Option<Vec<String>> {
+    // Elevated file windows are delegated to a normal process without this
+    // stdout pipe. Leave those requests with the native dialog.
+    if wins::raised() { return None; }
     let mut c = Command::new(std::env::current_exe().ok()?);
     c.arg(crate::parts::FILES);
     if let Some(p) = a.start {
@@ -215,24 +218,37 @@ pub fn watch(on: bool) {
     }
     let (say, hear) = std::sync::mpsc::channel();
     util::thread("dialogs", move || unsafe {
-        let hooks = [EVENT_OBJECT_SHOW].map(|e| SetWinEventHook(e, e, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS));
-        let _ = say.send(GetCurrentThreadId());
+        let hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        if hook.is_invalid() { return; }
         let mut m = MSG::default();
-        while GetMessageW(&mut m, None, 0, 0).as_bool() {
+        let _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE);
+        let _ = say.send(GetCurrentThreadId());
+        while GetMessageW(&mut m, None, 0, 0).0 > 0 {
             DispatchMessageW(&m);
         }
-        hooks.into_iter().for_each(|h| _ = UnhookWinEvent(h));
+        let _ = UnhookWinEvent(hook);
     });
     *thread = hear.recv().ok();
 }
 /// A window of that class came up in another program. If it is for opening files, ours takes its place.
 fn instead(h: HWND) {
-    let (h, shift) = (h.0 as isize, kept());
+    static ACTIVE: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+    struct Pending(isize);
+    impl Drop for Pending {
+        fn drop(&mut self) { ACTIVE.lock().unwrap().retain(|v| *v != self.0); }
+    }
+    let h = h.0 as isize;
     util::thread("choose", move || {
+        let _pending = {
+            let mut active = ACTIVE.lock().unwrap();
+            if active.contains(&h) { return; }
+            active.push(h);
+            Pending(h)
+        };
         // What is in it may come a moment after the window itself.
         let since = Instant::now();
         let d = loop {
-            if shift {
+            if kept() {
                 return;
             }
             if let Some(d) = read(hwnd(h)) {

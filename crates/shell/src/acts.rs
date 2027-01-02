@@ -732,6 +732,7 @@ impl App {
                     smooth_platform::ran::add(&line);
                     let expanded = smooth_core::run::expand(&line, |name| std::env::var(name).ok());
                     let (what, args) = smooth_core::run::split(&expanded, |p| std::path::Path::new(p).exists());
+                    if !admin && crate::folders::command(&tools, &what, &args) { return; }
                     if !admin && args.is_empty() && (std::path::Path::new(&what).is_dir() || Tool::of(&what, false).is_some() || what.starts_with("shell:")) {
                         launch(&tools, &what);
                     } else {
