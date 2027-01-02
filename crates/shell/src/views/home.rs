@@ -949,10 +949,10 @@ pub fn todo_row(ui: &mut Ui, mut r: Rect, i: usize) {
     r.cut_left(10.0);
     ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::TodoDelete(i));
     if t.star {
-        ui.p.icon_mid('★', r.cut_right(20.0), 12.0, c.accent);
+        ui.p.icon('★', r.cut_right(20.0), 12.0, c.accent);
     }
     if t.repeat != smooth_core::config::Repeat::Never {
-        ui.p.icon_mid(g::RESTART, r.cut_right(18.0), 11.0, c.faint);
+        ui.p.icon(g::RESTART, r.cut_right(18.0), 11.0, c.faint);
     }
     if let Some(d) = t.due {
         let says = match d.days() - today.days() {

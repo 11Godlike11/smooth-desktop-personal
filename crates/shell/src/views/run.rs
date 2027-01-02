@@ -44,7 +44,7 @@ pub fn draw(ui: &mut Ui) {
             }
             ui.spot(r.inset(0.0, 1.0), l, 10.0, Act::RunLine(l.clone(), false));
             let mut inner = r.inset(12.0, 0.0);
-            ui.p.icon_mid(g::CLOCK, inner.cut_left(16.0), 12.5, c.faint);
+            ui.p.icon(g::CLOCK, inner.cut_left(16.0), 12.5, c.faint);
             inner.cut_left(10.0);
             ui.text(l, inner, 13.0, 400, c.text);
         }
