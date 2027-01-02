@@ -35,6 +35,16 @@ choice!(
     ComesFrom { Auto, Middle, Left, Right, Pointer }
 );
 
+impl ComesFrom {
+    /// Not chosen, a bar that hides comes to the pointer, which called it. One that always stays comes out of its middle.
+    pub fn for_bar(self, hide: Hide) -> ComesFrom {
+        match (self, hide) {
+            (ComesFrom::Auto, Hide::Never) => ComesFrom::Middle,
+            (ComesFrom::Auto, _) => ComesFrom::Pointer,
+            (chosen, _) => chosen,
+        }
+    }
+}
 impl FindSize {
     pub fn factor(self) -> f32 {
         match self {
@@ -207,7 +217,7 @@ impl Calendar {
 choice!(Units { Celsius, Fahrenheit });
 choice!(
     /// How Start shows all apps: as tiles, or as a list under letters.
-    AppsAs { Grid, List }
+    AppsAs { Grid, List, Compact }
 );
 choice!(
     /// Where the keyboard opens Start. Clicking the logo always uses its own capsule.
@@ -478,6 +488,7 @@ fn percent<'a, D: serde::Deserializer<'a>>(d: D) -> Result<f32, D::Error> {
 pub struct General {
     pub terminal: bool,
     pub run_window: bool,
+    pub home_key: u8,
     pub choose_files: Option<bool>,
     pub same_share: bool,
     /// `auto`, or the code of one of the languages in `i18n`.
@@ -1272,6 +1283,7 @@ impl Default for General {
         Self {
             terminal: false,
             run_window: false,
+            home_key: 0,
             choose_files: None,
             same_share: false,
             language: crate::i18n::AUTO.into(),
@@ -1324,6 +1336,10 @@ impl Default for Bar {
     fn default() -> Self {
         use Island::*;
         Self {
+            extra_height: 0,
+            widen: false,
+            widths: BTreeMap::new(),
+            comes_from: ComesFrom::Auto,
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Start, Desktops, Ai],
             left: vec![],
@@ -1406,10 +1422,6 @@ impl Default for QuickCfg {
 impl Default for Status {
     fn default() -> Self {
         Self {
-            extra_height: 0,
-            widen: false,
-            widths: BTreeMap::new(),
-            comes_from: ComesFrom::Auto,
             seconds: false,
             date: DateShows::Day,
             two_lines: false,
@@ -1655,6 +1667,7 @@ impl Config {
         }
         self.bar.extra_height = self.bar.extra_height.min(Bar::HEIGHT_MAX);
         self.search.rows = self.search.rows.clamp(3, 10);
+        if self.general.home_key > 3 { self.general.home_key = 0; }
         let size = &mut self.general.size;
         *size = if size.is_finite() { size.clamp(General::SIZE_MIN, General::SIZE_MAX).round() } else { 100.0 };
         self.bar.repair();

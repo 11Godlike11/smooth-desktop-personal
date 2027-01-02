@@ -36,6 +36,9 @@ fn ask(kind: &GUID, name: &str, pattern: PCWSTR, suggest: PCWSTR) -> Option<Stri
         d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
     }
 }
+pub fn anything() -> Option<String> {
+    crate::choose::anything().unwrap_or_else(|| ask(&FileOpenDialog, tr("Files"), w!("*.*"), PCWSTR::null()))
+}
 pub fn picture() -> Option<String> {
     ask(&FileOpenDialog, tr("Picture"), w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"), PCWSTR::null())
 }

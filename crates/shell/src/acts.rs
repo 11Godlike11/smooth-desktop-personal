@@ -101,6 +101,9 @@ impl App {
         let _ = self.to.net.send(c);
     }
     pub fn run_dialog(&mut self) {
+        if self.st.cfg.general.run_window && !self.run.hands_off && !self.run.trial {
+            return self.open(What::Run, None, None);
+        }
         self.close(false);
         util::thread("run", || {
             taskbar::run_dialog();
@@ -440,10 +443,31 @@ impl App {
                 self.forget_pictures(gone);
             }
             Act::TodoDone(i) => {
+                let today = self.st.today();
                 if let Some(t) = self.st.todos.get_mut(i) {
-                    t.done ^= true;
+                    t.tick(today);
                 }
                 self.todos_changed();
+            }
+            Act::TodoRename(i) => {
+                let Some(t) = self.st.todos.get(i) else { return };
+                let mut name = TextBox::new(&t.text);
+                name.select_all();
+                self.st.todo_edit = Some(i);
+                self.st.drafts.insert(Field::TodoName, name);
+                self.set_field(Some(Field::TodoName));
+                self.dirty |= topic::LISTS;
+            }
+            Act::TodoSet(i, f) => {
+                if let Some(t) = self.st.todos.get_mut(i) {
+                    f(t);
+                }
+                self.todos_changed();
+            }
+            Act::TodoMove(from, to) => {
+                if smooth_core::todo::shift(&mut self.st.todos, from, to) {
+                    self.todos_changed();
+                }
             }
             Act::TodoDelete(i) => {
                 if i < self.st.todos.len() {
@@ -696,6 +720,35 @@ impl App {
                     jobs::meter(&self.link, &self.st.cfg.feeds.meter_url, true);
                 }
             }
+            Act::RunLine(line, admin) => {
+                let line = line.trim().to_string();
+                if line.is_empty() {
+                    return;
+                }
+                self.expect();
+                self.close(false);
+                let tools = self.st.cfg.tools.clone();
+                util::thread("run", move || {
+                    smooth_platform::ran::add(&line);
+                    let expanded = smooth_core::run::expand(&line, |name| std::env::var(name).ok());
+                    let (what, args) = smooth_core::run::split(&expanded, |p| std::path::Path::new(p).exists());
+                    if !admin && args.is_empty() && (std::path::Path::new(&what).is_dir() || Tool::of(&what, false).is_some() || what.starts_with("shell:")) {
+                        launch(&tools, &what);
+                    } else {
+                        util::run_said(&what, &args, admin, &std::env::var("USERPROFILE").unwrap_or_default());
+                    }
+                });
+            }
+            Act::RunList => {
+                self.st.ran_open ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::RunBrowse => {
+                let was = self.st.draft(Field::Run).to_string();
+                self.expect();
+                self.close(false);
+                jobs::choose_run(&self.link, was);
+            }
             Act::RunDialog => self.run_dialog(),
             Act::Terminal(false) if self.st.cfg.general.terminal => {
                 self.expect();
@@ -928,6 +981,16 @@ impl App {
         self.expect();
         self.close(false);
         self.starts(&id);
+        if id == crate::parts::TERMINAL_ID {
+            if admin {
+                util::thread("terminal", || {
+                    if let Ok(exe) = std::env::current_exe() { util::run(&exe.to_string_lossy(), crate::parts::TERMINAL, true); }
+                });
+            } else {
+                util::thread("terminal", crate::parts::terminal);
+            }
+            return;
+        }
         let profile = self.st.profile(&id).cloned();
         let part = crate::parts::instead_of(&id, &self.st.apps);
         let tools = self.st.cfg.tools.clone();
@@ -1029,7 +1092,7 @@ impl App {
             self.after(Tick::Save, 500);
         }
     }
-    fn todos_changed(&mut self) {
+    pub fn todos_changed(&mut self) {
         self.unsaved.todos = true;
         self.after(Tick::Save, 500);
         self.dirty |= topic::LISTS;
@@ -1067,7 +1130,8 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips | Field::Find => {}
-            Field::FolderName => self.set_field(None),
+            Field::Run => self.act(Act::RunLine(text, false), self.keyboard()),
+            Field::FolderName | Field::TodoName => self.set_field(None),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.
@@ -1076,7 +1140,7 @@ impl App {
                 let day = e.day;
                 match (f, e.minutes) {
                     (Field::Todo, None) => {
-                        self.st.todos.push(Todo::new(e.title, day));
+                        self.st.todos.push(Todo { due: (day != today).then_some(day), ..Todo::new(e.title, day) });
                         self.todos_changed();
                     }
                     (_, m) => {
@@ -1158,6 +1222,12 @@ impl App {
                     self.arrange(|p| p.rename(id, &t));
                 }
             }
+            Field::TodoName => {
+                if let Some(todo) = self.st.todo_edit.take().and_then(|i| self.st.todos.get_mut(i)).filter(|_| !t.is_empty()) {
+                    todo.text = t;
+                }
+                self.todos_changed();
+            }
             Field::Name => self.set(|c| c.general.name = t),
             Field::Words => self.set(|c| c.pill.words = t),
             Field::DateFormat => self.set(|c| c.status.date_format = t),
@@ -1206,7 +1276,7 @@ impl App {
     /// To-dos ticked off before today have done their duty.
     pub fn tidy(&mut self) {
         let today = self.st.today();
-        self.st.todos.retain(|t| !(t.done && t.day < today));
+        smooth_core::todo::tidy(&mut self.st.todos, today);
         let old = self.st.now - 90 * 86400;
         self.st.own.retain(|e| e.start > old);
     }

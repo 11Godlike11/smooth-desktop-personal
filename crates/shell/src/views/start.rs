@@ -45,6 +45,9 @@ pub fn cols(st: &State, folder: bool) -> usize {
     }
 }
 /// The apps listed below the pins.
+fn grid(st: &State) -> (usize, f32) {
+    if st.cfg.search.apps_as == AppsAs::Compact { (cols(st, false) + 2, 74.0) } else { (cols(st, false), TILE) }
+}
 fn listed(st: &State) -> Vec<&smooth_platform::apps::App> {
     let s = &st.cfg.search;
     st.apps.iter().filter(|a| s.all_apps && !s.hidden.contains(&a.id)).collect()
@@ -65,7 +68,7 @@ fn row_height(r: &Row) -> f32 {
 pub fn letters(st: &State) -> Vec<(char, f32)> {
     let mut y = pins_height(st, usize::MAX) + files_height(st) + HEADING;
     match st.cfg.search.apps_as {
-        AppsAs::Grid => applist::letters(listed(st).iter().map(|a| a.name.as_str())).into_iter().map(|(l, i)| (l, y + (i / cols(st, false)) as f32 * TILE)).collect(),
+        AppsAs::Grid | AppsAs::Compact => applist::letters(listed(st).iter().map(|a| a.name.as_str())).into_iter().map(|(l, i)| (l, y + (i / grid(st).0) as f32 * grid(st).1)).collect(),
         AppsAs::List => {
             let mut out = vec![];
             for r in rows(st) {
@@ -99,7 +102,7 @@ fn files_height(st: &State) -> f32 {
 fn list_height(st: &State) -> f32 {
     let apps = match st.cfg.search.apps_as {
         _ if listed(st).is_empty() => 0.0,
-        AppsAs::Grid => HEADING + listed(st).len().div_ceil(cols(st, false)) as f32 * TILE,
+        AppsAs::Grid | AppsAs::Compact => HEADING + listed(st).len().div_ceil(grid(st).0) as f32 * grid(st).1,
         AppsAs::List => HEADING + rows(st).iter().map(row_height).sum::<f32>(),
     };
     pins_height(st, usize::MAX) + files_height(st) + apps
@@ -107,7 +110,7 @@ fn list_height(st: &State) -> f32 {
 /// The first rows of pins, the recent files, and enough of all apps to see that there is more below.
 fn shown_height(st: &State) -> f32 {
     let (_, pins, apps) = shape(st);
-    pins_height(st, pins) + files_height(st) + if listed(st).is_empty() { 0.0 } else { HEADING + apps * TILE }
+    pins_height(st, pins) + files_height(st) + if listed(st).is_empty() { 0.0 } else { HEADING + apps * grid(st).1 }
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
@@ -388,12 +391,13 @@ pub fn body(ui: &mut Ui) {
     if st.cfg.search.apps_as == AppsAs::List {
         return list(ui, a);
     }
-    let cols = cols(st, false);
+    let (cols, height) = grid(st);
     for row in listed(st).chunks(cols) {
-        for (app, r) in row.iter().zip(a.cut_top(TILE).columns(cols, 0.0)) {
+        for (app, r) in row.iter().zip(a.cut_top(height).columns(cols, 0.0)) {
             let q = r.inset(4.0, 3.0);
             ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
-            app_icon(ui, tile_icon(q), &app.id);
+            let icon = if st.cfg.search.apps_as == AppsAs::Compact { rect(q.cx() - 15.0, q.y + 7.0, 30.0, 30.0) } else { tile_icon(q) };
+            app_icon(ui, icon, &app.id);
             tile_name(ui, r, &app.name);
         }
     }

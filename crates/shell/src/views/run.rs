@@ -25,7 +25,7 @@ pub fn draw(ui: &mut Ui) {
     let field = a.cut_top(FIELD);
     let mut line = field;
     let more = if st.ran.is_empty() { None } else { Some(line.cut_right(FIELD + 2.0)) };
-    ui.field(line, Field::Run, tr("Program, folder, file or address"), Some(g::PROMPT), 13.5);
+    ui.field(line, Field::Run, tr("Program, folder, file or address"), Some(g::CODE), 13.5);
     if let Some(r) = more {
         let r = r.center(34.0, 34.0);
         let label = tr("Recent");

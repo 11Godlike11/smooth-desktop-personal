@@ -11,7 +11,7 @@ use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Backing, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
+use smooth_core::config::{ComesFrom, Backing, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
 use smooth_core::layout::Seat;
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -197,7 +197,8 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
     match &p.what {
         What::Settings(_) => layout::aside(ctx, s, st.settings_at).0,
         What::Clips if detached_clips(st, &p.what) => layout::clipboard(st, ctx, p.from, s),
-        What::Find => layout::upper(ctx, s),
+        What::Find => layout::find(st, ctx, p.from, s, views::find::tallest(st, ctx)),
+        What::Run => layout::run_corner(st, ctx, s),
         What::Switcher if !st.overview && st.cfg.switcher.place == SwitcherAt::Bar => {
             let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
             let middle = Seat { at: edge.turn(screen).0 / 2.0, ..Default::default() };
@@ -232,13 +233,28 @@ fn popover_anchor(st: &State, w: &What, grow: (f32, f32)) -> (f32, f32) {
         grow
     }
 }
+fn origin(from: ComesFrom, ends: (f32, f32), all: f32, pointer: Option<f32>) -> f32 {
+    let there = ends.0 < ends.1;
+    let middle = if there { (all / 2.0).clamp(ends.0, ends.1) } else { all / 2.0 };
+    match from {
+        ComesFrom::Left if there => ends.0,
+        ComesFrom::Right if there => ends.1,
+        ComesFrom::Pointer => pointer.unwrap_or(middle),
+        _ => middle,
+    }
+}
+fn share(m: &Monitor, all: &[Monitor]) -> f32 {
+    let room = |m: &Monitor| m.w.min(m.h) as f32 / m.scale;
+    let main = all.iter().find(|m| m.primary).unwrap_or(m);
+    (room(m) / room(main)).clamp(0.6, 1.8)
+}
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher | What::Find)
+    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher | What::Find | What::Run)
 }
 
 /// Quick search is a floating sheet, but dismisses like a menu.
 pub fn stays_open(w: &What) -> bool {
-    in_the_middle(w) && *w != What::Find
+    in_the_middle(w) && !matches!(w, What::Find | What::Run)
 }
 
 /// Room around the bar for its shadow, for magnified apps and for the light where the pointer calls it.
@@ -414,7 +430,8 @@ impl Overlay {
         })
     }
     fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize, covered: bool, game: bool) -> Result<Overlay> {
-        let (scale, edge) = (m.scale * st.cfg.general.size / 100.0, st.cfg.bar.edge);
+        let ratio = if st.cfg.general.same_share { share(m, &smooth_platform::util::monitors()) } else { 1.0 };
+        let (scale, edge) = (ratio * m.scale * st.cfg.general.size / 100.0, st.cfg.bar.edge);
         let c = &gfx.compositor;
         // Not the topmost layer: live pictures of windows go above it.
         let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
@@ -1420,7 +1437,7 @@ impl Overlay {
     /// Where an island goes to be over the edge of the screen, `pull` pixels to the side. A pill that lies on an upright bar
     /// is deeper than all others.
     fn away(&self, st: &State, r: Rect, pull: f32, scale: f32) -> Away {
-        let far = if self.edge.upright() { r.w.max(views::bar::pill_h(st)) + 22.0 } else { 68.0 } + st.cfg.bar.distance;
+        let far = if self.edge.upright() { r.w.max(views::bar::pill_h(st)) + 22.0 } else { 68.0 + f32::from(st.cfg.bar.extra_height) } + st.cfg.bar.distance;
         let ((x, y), (dx, dy)) = (self.edge.inward(-far * self.scale), self.edge.turn((pull, 0.0)));
         Away { x: x + dx, y: y + dy, scale }
     }
@@ -1428,7 +1445,8 @@ impl Overlay {
     /// `from`, a place along the bar, or ends there. Returns how long the last one is on its way.
     fn carry(&self, st: &State, motion: Motion, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        let x = from.unwrap_or(self.edge.turn((self.ctx.w, self.ctx.h)).0 / 2.0);
+        let ends = self.bar.iter().map(|(_, s)| self.seat(s.rect)).fold((f32::MAX, f32::MIN), |(a, b), r| (a.min(r.at), b.max(r.end())));
+        let x = origin(st.cfg.bar.comes_from.for_bar(st.hide_on(self.m.id)), ends, self.edge.turn((self.ctx.w, self.ctx.h)).0, from);
         // The pill alone comes out from below itself.
         let far = |s: Seat| if self.alone { 0.0 } else { (s.at - x).max(x - s.end()).max(0.0) };
         let list: Vec<_> = self.bar.iter().filter_map(|(i, s)| Some((*i, s, &self.carriers.iter().find(|c| c.0 == *i)?.1, which(*i)?))).collect();

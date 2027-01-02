@@ -3,7 +3,7 @@ use crate::state::{Pill, State, What};
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Corner, Edge, Island, Zone};
+use smooth_core::config::{AtRest, Bar, Corner, Edge, FindAt, Island, Zone};
 use smooth_core::layout::{fit_apps, grow, make_room, rows, Item, Placed, Seat};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
@@ -64,7 +64,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         items.retain(|i| i.kind != Island::Apps);
     }
     let has_apps = items.iter().any(|i| i.kind == Island::Apps);
-    let padding = 10.0 + if bar.recycle_bin { bar::SLOT } else { 0.0 };
+    let padding = 10.0 + bar.wider(Island::Apps) + if bar.recycle_bin { bar::SLOT } else { 0.0 };
     // fit_apps always allows at least one slot, even when it is just the overflow button.
     // Budget that slot before deciding how many optional widgets can stay on screen.
     let minimum = padding + if n > 0 { bar::SLOT } else { 0.0 };
@@ -128,7 +128,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         placed = grow(&placed, i, s.0, hold, width, GAP, margin);
     }
     let place = |p: Placed<Island>| {
-        let rest = if p.kind == Island::Pill { bar::pill_h(st) } else { bar::H };
+        let rest = if p.kind == Island::Pill { bar::pill_h(st) } else { bar::H + f32::from(st.cfg.bar.extra_height) };
         let deep = match grown {
             Some((i, s)) if i == p.kind => s.1,
             _ => rest,
@@ -333,6 +333,34 @@ pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
 /// Quick search grows downwards. Place the input at the same height as results arrive.
+/// How far from the left, the right, the top and the bottom of the screen nothing is in the way of the bar.
+fn clear(st: &State) -> [f32; 4] {
+    let bar = strip(st).max(MARGIN);
+    let of = |e: Edge| if st.cfg.bar.edge == e { bar } else { MARGIN };
+    [of(Edge::Left), of(Edge::Right), of(Edge::Top), of(Edge::Bottom)]
+}
+/// The quick search where it is wanted. `pointer`: where that was when it was asked for; `tallest`: with as many results as it
+/// shows, so that the line stays where it is while the list under it grows. Only at the lower edge does the line give way.
+pub fn find(st: &State, ctx: Ctx, pointer: Rect, s: (f32, f32), tallest: f32) -> Rect {
+    let usual = upper(ctx, s);
+    let [left, right, top, bottom] = clear(st);
+    let fit = |x: f32, y: f32, h: f32| rect(x.min(ctx.w - s.0 - right).max(left).round(), y.min(ctx.h - h - bottom).max(top).round(), s.0, s.1);
+    match st.cfg.search.position {
+        FindAt::Upper => usual,
+        FindAt::Middle => fit(usual.x, ctx.h * 0.42, tallest),
+        FindAt::Top => fit(usual.x, top + 12.0, tallest),
+        FindAt::Bottom => fit(usual.x, ctx.h - bottom - 12.0 - s.1, s.1),
+        FindAt::Left => fit(left + 16.0, usual.y, tallest),
+        FindAt::Right => fit(ctx.w - s.0 - right - 16.0, usual.y, tallest),
+        FindAt::Pointer => fit(pointer.x - 30.0, pointer.y - 26.0, tallest),
+    }
+}
+/// The lower left corner, where the Run window of Windows is, clear of the bar.
+pub fn run_corner(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
+    let [left, _, _, bottom] = clear(st);
+    rect(left + 4.0, (ctx.h - bottom - 4.0 - s.1).max(MARGIN).round(), s.0, s.1)
+}
+
 pub fn upper(ctx: Ctx, s: (f32, f32)) -> Rect {
     let y = (ctx.h * 0.2).min(ctx.h - s.1 - MARGIN).max(MARGIN);
     rect(((ctx.w - s.0) / 2.0).round(), y.round(), s.0, s.1)

@@ -42,6 +42,7 @@ pub enum What {
     Start,
     /// Alt+Space opens the same search engine in a compact, independently positioned panel.
     Find,
+    Run,
     StartFolder(u32),
     Code,
     /// What was copied, to choose from.
@@ -79,6 +80,7 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    Todo(usize),
     App(String),
     /// An app with an icon for each window, and this one.
     One(String, isize),
@@ -169,8 +171,10 @@ pub enum Tab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
+    Run,
     Search,
     FolderName,
+    TodoName,
     Todo,
     Agenda,
     Timer,
@@ -332,6 +336,9 @@ pub enum Act {
     /// Draw on a picture.
     Edit(String),
     TodoDone(usize),
+    TodoRename(usize),
+    TodoSet(usize, Rc<dyn Fn(&mut Todo)>),
+    TodoMove(usize, usize),
     TodoDelete(usize),
     NoteOpen(u32),
     /// Show a thread of T3 Code.
@@ -388,6 +395,9 @@ pub enum Act {
     ScreenDay(i64),
     RefreshMeter,
     RunDialog,
+    RunLine(String, bool),
+    RunList,
+    RunBrowse,
     /// As administrator?
     Terminal(bool),
     Url(String),
@@ -747,6 +757,10 @@ pub struct State {
     pub events: Vec<Event>,
     pub holidays: smooth_core::cn_days::Schedule,
     pub own: Vec<OwnEvent>,
+    pub ran: Vec<String>,
+    pub ran_open: bool,
+    pub run_text: Option<String>,
+    pub todo_edit: Option<usize>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
     pub screen: ScreenTime,
@@ -960,6 +974,10 @@ impl State {
             events: vec![],
             holidays: smooth_core::cn_days::Schedule::bundled(),
             own: vec![],
+            ran: vec![],
+            ran_open: false,
+            run_text: None,
+            todo_edit: None,
             todos: vec![],
             stash: Default::default(),
             screen: Default::default(),

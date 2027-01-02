@@ -52,6 +52,7 @@ pub enum PinTo {
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
 pub enum Msg {
+    ChosenRun(String),
     /// What is pinned in the Start menu of Windows, if it tells.
     StartPins(Option<Vec<smooth_core::tasks::Shortcut>>),
     Key(os::keys::Key),
@@ -1165,4 +1166,12 @@ mod tests {
         });
         assert_eq!(text, "c");
     }
+}
+
+pub fn choose_run(link: &Link, was: String) {
+    let link = link.clone();
+    thread("run", move || {
+        let found = crate::pick::anything().map(|p| if p.contains(' ') { format!("\"{p}\"") } else { p });
+        link.send(Msg::ChosenRun(found.unwrap_or(was)));
+    });
 }

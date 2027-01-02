@@ -20,7 +20,7 @@ pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 /// Depth of the reserved pill slot.
 pub fn pill_h(st: &State) -> f32 {
-    if st.cfg.bar.same_height { H } else { PILL_H }
+    (if st.cfg.bar.same_height { H } else { PILL_H }) + f32::from(st.cfg.bar.extra_height)
 }
 pub const SLOT: f32 = 42.0;
 /// Stable key for the Start sprite and its custom image.
@@ -48,7 +48,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     /// An island that runs down is as wide as others are high, so texts have a line each.
     fn new<'u>(ui: Option<&'u mut Ui<'a, 'p>>, sh: &'u Shared, st: &State, ctx: Ctx, i: Island) -> Flow<'u, 'a, 'p> {
         let down = st.cfg.bar.edge.upright() && (i != Island::Pill || !st.pill_lies(ctx.monitor));
-        let h = if i == Island::Pill { pill_h(st) } else { H };
+        let h = if i == Island::Pill { pill_h(st) } else { H + f32::from(st.cfg.bar.extra_height) };
         Flow { ui, sh, c: st.pal, x: 0.0, h, down }
     }
     fn size(&self) -> (f32, f32) {
@@ -117,7 +117,8 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let mut f = Flow::new(None, sh, st, ctx, i);
     island(&mut f, st, ctx, i);
-    f.size()
+    let (w, h) = f.size();
+    (if w > 0.0 { w + st.cfg.bar.wider(i) } else { w }, h)
 }
 /// How much of an upright bar the pill keeps, whatever it says and however large it is for that.
 pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
@@ -159,7 +160,9 @@ pub fn draw(ui: &mut Ui, i: Island) {
         };
     }
     let whole = ui.out.spots.len();
-    island(&mut Flow::new(Some(ui), sh, st, ctx, i), st, ctx, i);
+    let mut flow = Flow::new(Some(ui), sh, st, ctx, i);
+    flow.x = (st.cfg.bar.wider(i) / 2.0).floor();
+    island(&mut flow, st, ctx, i);
     // The highlights inside are as round as the island around them. Those in the pill stay: some of its buttons have a shape of their own.
     if i != Island::Pill {
         for s in &mut ui.out.spots[whole..] {
@@ -1044,7 +1047,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
         }
         Island::Wallpaper => {
-            f.x = 5.0;
+            f.gap(5.0);
             let down = f.down;
             f.add(if down { 30.0 } else { 74.0 }, |ui, r| {
                 let r = if down { r.inset(5.0, 0.0) } else { r.inset(0.0, 5.0) };

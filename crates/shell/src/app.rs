@@ -2045,7 +2045,11 @@ impl App {
                 });
                 self.say(tr("The pins are in Start now"), "");
             }
-            Msg::Apps(v) => {
+            Msg::Apps(mut v) => {
+                if st.cfg.general.terminal && !v.iter().any(|a| a.id == crate::parts::TERMINAL_ID) {
+                    v.push(crate::parts::terminal_app());
+                    v.sort_by_cached_key(|a| a.name.to_lowercase());
+                }
                 if st.apps == v {
                     return;
                 }
@@ -2291,6 +2295,10 @@ impl App {
             Msg::Wallpapers(v) => {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
+            }
+            Msg::ChosenRun(text) => {
+                self.st.run_text = Some(text);
+                self.open(What::Run, None, None);
             }
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
@@ -2643,6 +2651,8 @@ impl App {
         let tools = &self.st.cfg.tools;
         keys::FILES.store(on && tools.take_files(), Relaxed);
         keys::TASKS.store(on && tools.take_tasks(), Relaxed);
+        keys::HOME_KEY.store(if on { g.home_key } else { 0 }, Relaxed);
+        keys::RUN.store(on && !self.run.hands_off && g.run_window, Relaxed);
         keys::TERMINAL.store(on && g.terminal, Relaxed);
         crate::choose::watch(on && !self.run.hands_off && tools.own_files && tools.chosen(smooth_core::config::Tool::Files).is_none() && g.choose_files.unwrap_or(false));
         keys::FIND.store(on && g.find_key, Relaxed);
@@ -2654,7 +2664,7 @@ impl App {
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
-        if overview || win_only || alt_tab || snip && (g.snip_key || g.print_screen) || on && (g.win_key || g.media_keys || clips || locks || g.terminal || g.find_key || tools.take_files() || tools.take_tasks()) {
+        if overview || win_only || alt_tab || snip && (g.snip_key || g.print_screen) || on && (g.win_key || g.media_keys || clips || locks || g.home_key != 0 || g.run_window || g.terminal || g.find_key || tools.take_files() || tools.take_tasks()) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -3272,6 +3282,16 @@ impl App {
             tray::ask_again();
         }
         match w {
+            What::Run => {
+                // The last one stands there and is replaced by what is typed, as in the window of Windows.
+                self.st.ran = os::ran::lines();
+                self.st.ran_open = false;
+                let text = self.st.run_text.take().or_else(|| self.st.ran.first().cloned()).unwrap_or_default();
+                let mut line = TextBox::new(&text);
+                line.select_all();
+                self.st.drafts.insert(Field::Run, line);
+                self.set_field(Some(Field::Run));
+            }
             What::Start | What::Find => {
                 self.st.start_folder = None;
                 self.st.drafts.insert(Field::Search, TextBox::default());
@@ -4180,7 +4200,7 @@ impl App {
                 crate::parts::restyle();
             }
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || self.with_bar(&was) != self.with_bar(&now) {
+        if was.general.size != now.general.size || was.general.same_share != now.general.same_share || was.bar.extra_height != now.bar.extra_height || was.bar.edge != now.bar.edge || self.with_bar(&was) != self.with_bar(&now) {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.
@@ -4192,7 +4212,7 @@ impl App {
             let g = &c.general;
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
             let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key, g.find_key, g.touchpad_gestures, g.snip_key, g.print_screen);
-            (hides, g.replace_taskbar, (keys, g.terminal, g.choose_files, g.run_window), c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
+            (hides, g.replace_taskbar, (keys, g.terminal, g.choose_files, g.run_window, g.home_key), c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
         };
         if g(&was) != g(&now) || was.tools != now.tools {
             self.take_over();
@@ -4207,7 +4227,7 @@ impl App {
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
         }
-        if was.bar.same_height != now.bar.same_height || was.bar.distance != now.bar.distance || was.bar.gap_around != now.bar.gap_around {
+        if was.bar.extra_height != now.bar.extra_height || was.bar.same_height != now.bar.same_height || was.bar.distance != now.bar.distance || was.bar.gap_around != now.bar.gap_around {
             self.reserve();
         }
         if was.pill.quiet != now.pill.quiet {
@@ -4276,6 +4296,9 @@ impl App {
         if was.ai != now.ai {
             self.watch_sources();
             self.after(Tick::Limits, 0);
+        }
+        if was.general.terminal != now.general.terminal {
+            self.refresh_apps();
         }
         if now.general.updates != was.general.updates {
             self.cancel(Tick::Update);

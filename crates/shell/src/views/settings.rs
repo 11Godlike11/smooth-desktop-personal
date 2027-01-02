@@ -584,6 +584,7 @@ fn general(l: &mut List) {
     l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
     l.toggle(crate::parts::TERMINAL_NAME, tr("Tabs of PowerShell and Command Prompt, among the apps and with Ctrl+Alt+T"), cfg.general.terminal, |c| c.general.terminal ^= true);
     l.toggle(tr("Old file manager"), tr("Solid, as before version 1.0.14. The terminal, too"), cfg.look.old_files, |c| c.look.old_files ^= true);
+    l.toggle(tr("Same share of every screen"), tr("Evens out screens of different resolution. The main one stays as it is"), cfg.general.same_share, |c| c.general.same_share ^= true);
     stand_ins(l);
 }
 
@@ -776,6 +777,9 @@ fn bar(l: &mut List) {
     if cfg.bar.backing != Backing::Off {
         l.toggle(tr("Keep individual capsules"), tr("Opaque background under the capsules"), cfg.bar.separate_capsules, |c| c.bar.separate_capsules ^= true);
     }
+    l.pick(tr("The bar comes in from"), "", picks!(cfg.bar.comes_from, bar.comes_from; tr("Auto") => ComesFrom::Auto, tr("Middle") => ComesFrom::Middle, tr("Left") => ComesFrom::Left, tr("Right") => ComesFrom::Right, tr("Pointer") => ComesFrom::Pointer));
+    l.toggle(tr("Stretch the islands"), tr("Drag an end of an island to make it wider"), cfg.bar.widen, |c| c.bar.widen ^= true);
+    l.pick(tr("Bar height"), "", picks!(cfg.bar.extra_height, bar.extra_height; "+0" => 0, "+4" => 4, "+8" => 8, "+12" => 12, "+16" => 16, "+24" => 24));
     l.toggle(tr("Same height for all islands"), "", cfg.bar.same_height, |c| c.bar.same_height ^= true);
     l.toggle(tr("Lock the layout"), tr("Islands and apps stay where they are"), cfg.bar.locked, |c| c.bar.locked ^= true);
     l.button(tr("Reset the layout"), tr("The islands you see at the start come back to their places"), tr("Reset"), Act::Set(Rc::new(|c| c.bar.reset_layout())));
@@ -1105,6 +1109,7 @@ fn home(l: &mut List) {
     l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
     l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
     l.toggle(tr("Stash"), tr("Remembers what you copied"), cfg.home.stash, |c| c.home.stash ^= true);
+    l.pick(tr("Order of the to-dos"), tr("Right-click one for its date and more, F2 renames it"), picks!(cfg.home.todo_sort, home.todo_sort; tr("As I put them") => TodoSort::Own, tr("By name") => TodoSort::Name, tr("By date") => TodoSort::Date));
     l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
     l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
     l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
@@ -1216,6 +1221,12 @@ fn search(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("Search"));
+    l.section(tr("Quick search"));
+    l.pick(tr("Position"), "", picks!(cfg.search.position, search.position; tr("Normal") => FindAt::Upper, tr("Middle") => FindAt::Middle, tr("Top") => FindAt::Top, tr("Bottom") => FindAt::Bottom, tr("Left") => FindAt::Left, tr("Right") => FindAt::Right, tr("Pointer") => FindAt::Pointer));
+    l.pick(tr("Size"), "", picks!(cfg.search.size, search.size; tr("Small") => FindSize::Small, tr("Normal") => FindSize::Normal, tr("Large") => FindSize::Large, tr("Larger") => FindSize::Larger, tr("Huge") => FindSize::Huge));
+    l.pick(tr("Width"), "", picks!(cfg.search.width, search.width; tr("Narrow") => FindWidth::Narrow, tr("Normal") => FindWidth::Normal, tr("Wide") => FindWidth::Wide));
+    l.pick(tr("Results shown"), "", picks!(cfg.search.rows, search.rows; "3" => 3, "5" => 5, "7" => 7, "10" => 10));
+    l.section(tr("Search"));
     let name = Engine::KNOWN.iter().find(|k| k.0 == cfg.search.engine).map_or(tr("Another one"), |k| k.1);
     let widest = Engine::KNOWN.iter().map(|k| k.1).chain([tr("Another one")]).map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
     l.select(tr("Search the web with"), "", name, widest, Menu::Engine);
@@ -1258,7 +1269,7 @@ fn search(l: &mut List) {
     l.toggle(tr("Folders beside the power button"), tr("Documents, downloads and pictures"), cfg.search.places, |c| c.search.places ^= true);
     l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
     if cfg.search.all_apps {
-        l.pick(tr("Arrange all apps"), "", picks!(cfg.search.apps_as, search.apps_as; tr("Grid") => AppsAs::Grid, tr("List") => AppsAs::List));
+        l.pick(tr("Arrange all apps"), "", picks!(cfg.search.apps_as, search.apps_as; tr("Grid") => AppsAs::Grid, tr("List") => AppsAs::List, tr("Compact") => AppsAs::Compact));
         if cfg.search.apps_as == AppsAs::List {
             l.toggle(tr("Folders of the Windows menu"), tr("Apps that Windows keeps together stay together"), cfg.search.folders, |c| c.search.folders ^= true);
         }
@@ -1349,6 +1360,8 @@ fn keys(l: &mut List) {
     let cfg = &st.cfg;
     l.section(tr("Taken over from Windows"));
     l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S, Win+X"), cfg.general.win_key, |c| c.general.win_key ^= true);
+    l.toggle(tr("Run window"), tr("Win+R opens ours instead of the one of Windows"), cfg.general.run_window, |c| c.general.run_window ^= true);
+    l.pick(tr("Home panel"), "Ctrl + Alt", picks!(cfg.general.home_key, general.home_key; tr("Off") => 0, "H" => 1, "Space" => 2, "Home" => 3));
     l.toggle("Alt+Space", tr("Quick search"), cfg.general.find_key, |c| c.general.find_key ^= true);
     l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del or Ctrl+W closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
     if cfg.general.alt_tab {

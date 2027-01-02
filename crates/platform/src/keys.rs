@@ -27,6 +27,8 @@ pub enum Key {
     Tasks,
     Find,
     Terminal,
+    Home,
+    Run,
     /// Win+Tab toggles a persistent overview. Releasing Win does not accept a window.
     TaskView,
     /// Plain Win+D while we own the taskbar. Ctrl+Win+D still creates a Windows desktop.
@@ -72,6 +74,8 @@ pub static SEARCH: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
 pub static FILES: AtomicBool = AtomicBool::new(false);
 pub static TASKS: AtomicBool = AtomicBool::new(false);
+pub static HOME_KEY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub static RUN: AtomicBool = AtomicBool::new(false);
 pub static TERMINAL: AtomicBool = AtomicBool::new(false);
 pub static FIND: AtomicBool = AtomicBool::new(false);
 pub static TASK_VIEW: AtomicBool = AtomicBool::new(false);
@@ -184,6 +188,8 @@ struct On {
     tasks: bool,
     find: bool,
     terminal: bool,
+    home_key: u8,
+    run: bool,
     task_view: bool,
     show_desktop: bool,
     switching: bool,
@@ -411,6 +417,11 @@ impl Machine {
                 return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Win) };
             }
         }
+        if on.home_key != 0 && self.alt && ctrl && !self.win && !self.shift && !on.switching && !self.down[VK_RMENU.0 as usize]
+            && matches!((on.home_key, v), (1, VK_H) | (2, VK_SPACE) | (3, VK_HOME)) {
+            self.alt_kept |= down;
+            return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Home) };
+        }
         if on.terminal && v == VK_T && self.alt && ctrl && !self.win && !self.shift && !on.switching && !self.down[VK_RMENU.0 as usize] {
             self.alt_kept |= down;
             return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Terminal) };
@@ -438,6 +449,7 @@ impl Machine {
                 let k = match vk {
                     0x09 if on.task_view && !self.shift => Some(Key::TaskView),
                     0x44 if on.show_desktop && down && !was && !self.shift && !self.held_alt && !self.held_ctrl && !self.down[VK_CONTROL.0 as usize] => Some(Key::ShowDesktop),
+                    0x52 if on.run && !self.shift && !self.held_ctrl && !self.down[VK_CONTROL.0 as usize] => Some(Key::Run),
                     0x45 if on.files && !self.shift => Some(Key::Files),
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
                     0x53 if self.shift && on.snip && !on.win_only && !on.locked && down && !was && !self.down[VK_CONTROL.0 as usize] => Some(Key::Snip),
@@ -637,6 +649,8 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     notes: NOTES.load(Relaxed),
                     files: FILES.load(Relaxed),
                     tasks: TASKS.load(Relaxed),
+                    home_key: HOME_KEY.load(Relaxed),
+                    run: RUN.load(Relaxed),
                     terminal: TERMINAL.load(Relaxed),
                     find: FIND.load(Relaxed),
                     task_view: TASK_VIEW.load(Relaxed),
@@ -802,6 +816,8 @@ mod tests {
         tasks: false,
         find: false,
         terminal: false,
+        home_key: 0,
+        run: false,
         task_view: false,
         show_desktop: false,
         switching: false,
