@@ -1,6 +1,6 @@
 # Smooth Desktop Personal
 
-Windows 11 x64 自用版 · 1.1.16 · 2027-01-02
+Windows 11 x64 自用版 · 1.1.17 · 2027-01-02
 
 用 Smooth 显示任务栏、开始菜单、Win+Tab 任务视图与 Alt+Tab 窗口切换器。保留 Explorer 和 Windows 虚拟桌面。WinRust 的文件管理器和任务管理器按需在单独的进程中运行。
 
