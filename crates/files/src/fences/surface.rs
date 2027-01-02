@@ -185,14 +185,14 @@ pub(crate) fn mouse_point(lp: LPARAM) -> POINT { POINT { x: lp as i16 as i32, y:
 pub(crate) fn lower_fence(h: HWND) {
     unsafe {
         let owner = GetWindow(h, GW_OWNER);
-        let inside = crate::desk::under::inside();
-        if stands(h, if inside.is_null() { owner } else { GetParent(inside) }) { return; }
+        // Personal never nests a replacement desktop inside Explorer.
+        if stands(h, owner) { return; }
         for _ in 0..2 {
             let _ = SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             if !owner.is_null() && GetWindow(h, GW_HWNDNEXT) == owner { return; }
         }
         // Still below it: then right over it, under whatever is there.
-        if inside.is_null() && !owner.is_null() && !stands(h, owner) {
+        if !owner.is_null() && !stands(h, owner) {
             let above = GetWindow(owner, GW_HWNDPREV);
             LIFTED.set(true);
             SetWindowPos(h, if above.is_null() { HWND_TOP } else { above }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
